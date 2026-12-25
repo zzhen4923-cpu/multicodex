@@ -5,7 +5,7 @@
 # 🚀 MultiCodex
 
 ### 手机登不上 ChatGPT？照样用手机随时随地远程操控你电脑上的 Codex！
-**Open-Source Mobile App (Android APK + PWA) & Local Gateway for OpenAI Codex Desktop / CLI**
+**Open-Source Mobile App (Android APK + iOS + PWA) & Local Gateway for OpenAI Codex Desktop / CLI**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg?style=for-the-badge)](LICENSE)
 [![Android APK](https://img.shields.io/badge/Android-APK%20Ready-34d399?style=for-the-badge&logo=android&logoColor=white)](https://github.com/zzhen4923-cpu/multicodex/releases/latest)
@@ -13,13 +13,32 @@
 [![Codex Protocol](https://img.shields.io/badge/Codex-app--server%20JSON--RPC-0ea5e9?style=for-the-badge)](src/codex-client.ts)
 [![WeChat](https://img.shields.io/badge/WeChat-%E4%BA%A4%E6%B5%81%E7%BE%A4%20weizc19491001-07c160?style=for-the-badge&logo=wechat&logoColor=white)](#-欢迎-star--交流共建)
 
-**🔥 零手机端 ChatGPT 登录 · 扫码即连 · 原生安卓 APK + 手机 PWA · 局域网 / 4G / 5G 穿透 · 一键远程审批命令**
+**🔥 零手机端 ChatGPT 登录 · 扫码即连 · 安卓 APK + iPhone / iPad 主屏幕版 · 局域网 / 4G / 5G 穿透 · 一键远程审批命令**
 
 [⬇️ 直接下载安卓 APK](https://github.com/zzhen4923-cpu/multicodex/releases/latest) · [📱 实机效果](#-实机演示截图) · [⚡ 30 秒极速上手](#-30-秒极速上手) · [💡 为什么做 MultiCodex](#-为什么需要-multicodex) · [❓ 常见问题](#-常见问题)
 
 </div>
 
 ---
+
+## v0.3.1 手机安装
+
+| 平台 | 使用方式 |
+|---|---|
+| Android | 从 [v0.3.1 发布页](https://github.com/zzhen4923-cpu/multicodex/releases/tag/v0.3.1) 下载 `MultiCodex.apk`，安装后使用应用内扫一扫。此版沿用 v0.3.0 的调试签名。 |
+| iPhone / iPad | 用系统相机扫码，Safari 打开后点「分享」→「添加到主屏幕」。详见 [苹果端安装指南](docs/iOS.md)。 |
+| iOS 原生工程 | 在 Mac 上使用 Xcode 编译签名。未签名的 IPA 无法直接安装。 |
+
+## v0.3.1 使用说明
+
+- 在侧边栏点「任务」，查看网关报告的待审批和运行中会话。点卡片进入对应会话，审批前可以核对会话名称和命令。「最近结果」只保留本次连接收到的结果，每个会话保留最新一条，最多 40 个会话。
+- 在「任务」中点「开启在线后台提醒」，按系统提示授权。安卓客户端和支持通知的浏览器可在连接存活时接收提醒。系统暂停或关闭应用、网关掉线时无法保证送达。系统通知仅显示状态。
+- 未发送文字、附件和审批选项按会话独立暂存。切换会话可恢复，刷新页面、退出应用或切换电脑会清空内存中的草稿。发送失败后可在原会话修改并重试。
+- 回到前台或网络恢复时重新同步当前会话。长对话首次加载最近 32 条可显示记录，点顶部按钮继续查看。侧边栏支持翻页，额度显示已用比例及网关提供的重置时间。
+
+### 本地测试
+
+安装依赖后运行 `npm test`。测试通过 Playwright 模拟手机视口以及网关 HTTP、WebSocket 响应，不会调用本机 Codex 或发送真实指令。Windows 默认使用已安装的 Edge。其他平台可以用 `npx playwright-core install chromium` 安装浏览器，也可以用环境变量 `BROWSER_CHANNEL` 指定浏览器通道。
 
 ## 📱 实机演示截图
 
@@ -63,7 +82,7 @@ OpenAI 官方推出了 Codex 手机远程控制，但对很多开发者来说有
 | 电脑桌面端会话被占用时一键分支续写 | ✅ **自动 Fork 保留上下文** | — | — | ❌ 锁冲突报错 |
 | 局域网直连 + 4G/5G 一键外网 HTTPS 穿透 | ✅ **内置 Cloudflare Tunnel** | ✅ | ✅ | ❌ 需自配穿透 |
 | 实时 5 小时 / 7 天 Codex 额度监控 | ✅ | ✅ | ❌ | ❌ |
-| 开源免费 / 数据 100% 留在自己电脑 | ✅ **MIT 开源** | ❌ 闭源 | ❌ | ✅ |
+| 开源免费 / 本机运行网关 | ✅ **MIT 开源** | ❌ 闭源 | ❌ | ✅ |
 
 ### 更多实用细节
 - 📷 **App 内置摄像头扫码配对**：打开 MultiCodex 安卓 App 点「扫一扫」，扫一下电脑配对页二维码即自动填入地址与 Token，免去手敲网址。
@@ -88,7 +107,7 @@ OpenAI 官方推出了 Codex 手机远程控制，但对很多开发者来说有
    └── 直接复用本机 ~/.codex 登录态、项目目录、MCP、Skills、本地终端与 Git
 ```
 
-> **零云端中转账号、零代码托管、零 OpenAI Token 外泄**——所有代码读写与命令执行始终发生在你自己的电脑上。
+> 电脑端网关使用本地 Codex 登录状态。模型请求仍由 Codex 发送给配置的服务商，外网连接经过所选隧道服务。请仅在可信网络上使用局域网 HTTP，妥善保管配对链接和二维码。
 
 ---
 

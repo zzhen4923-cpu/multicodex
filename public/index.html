@@ -10,7 +10,7 @@
   <title>MultiCodex</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <script>
     (function () {
       try {
@@ -97,13 +97,19 @@
 
       <div class="sidebar-actions">
         <button id="newThreadBtn" class="btn primary full">+ 新建桌面会话</button>
-        <div class="search-wrap">
+        <div class="view-tabs" role="group" aria-label="切换列表">
+          <button id="historyTab" aria-pressed="true">会话</button>
+          <button id="taskTab" aria-pressed="false">任务</button>
+        </div>
+        <button id="notifyToggle" class="btn small hidden" type="button">开启后台提醒</button>
+        <div class="search-wrap" id="historySearch">
           <input id="threadSearch" class="input search-input" type="search" placeholder="搜索会话或项目..." />
           <button id="refreshThreadsBtn" class="icon-btn" title="刷新会话列表">↻</button>
         </div>
       </div>
 
       <div id="threadList" class="thread-list"></div>
+      <div id="taskList" class="thread-list hidden" aria-label="任务中心"></div>
 
       <div class="sidebar-footer">
         <div class="theme-switcher" role="group" aria-label="背景主题">
@@ -113,12 +119,12 @@
         </div>
         <div id="quotaBox" class="quota-box">
           <div class="quota-row">
-            <span>5h 额度</span>
+            <span>5 小时已用</span>
             <span id="quota5h">-</span>
           </div>
           <div class="quota-bar"><div id="quota5hBar" class="quota-fill"></div></div>
           <div class="quota-row" style="margin-top:6px">
-            <span>7 天额度</span>
+            <span>7 天已用</span>
             <span id="quota7d">-</span>
           </div>
           <div class="quota-bar"><div id="quota7dBar" class="quota-fill indigo"></div></div>
@@ -148,7 +154,7 @@
         </div>
 
         <div class="topbar-right">
-          <span id="quotaPill" class="quota-pill hidden" title="Codex 使用额度">5h 0%</span>
+          <span id="quotaPill" class="quota-pill hidden" title="Codex 已用额度">5h 0%</span>
           <button id="themeToggleBtn" class="icon-btn" title="切换黑白背景">🌙</button>
           <span id="wsStatusDot" class="status-dot" title="实时连接状态"></span>
           <button id="threadMoreBtn" class="icon-btn hidden" title="会话操作">⋯</button>
@@ -278,7 +284,7 @@
     </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" role="status" class="toast hidden"></div>
   <script src="/vendor/jsQR.js"></script>
   <script src="/app.js"></script>
 </body>
