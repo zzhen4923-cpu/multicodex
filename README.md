@@ -14,8 +14,27 @@
 
 **🔥 零手机端 ChatGPT 登录 · 扫码即连 · 原生安卓 APK + 手机 PWA · 局域网 / 4G / 5G 穿透 · 一键远程审批命令**
 
-[⬇️ 直接下载安卓 APK](https://github.com/zzhen4923-cpu/multicodex/releases/latest) · [⚡ 30 秒极速上手](#-30-秒极速上手) · [💡 为什么做 MultiCodex](#-为什么需要-multicodex) · [❓ 常见问题](#-常见问题)
+[⬇️ 直接下载安卓 APK](https://github.com/zzhen4923-cpu/multicodex/releases/latest) · [📱 实机效果](#-实机演示截图) · [⚡ 30 秒极速上手](#-30-秒极速上手) · [💡 为什么做 MultiCodex](#-为什么需要-multicodex) · [❓ 常见问题](#-常见问题)
 
+</div>
+
+---
+
+## 📱 实机演示截图
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/mobile-sidebar.jpg" alt="MultiCodex 手机端会话列表与额度监控" width="320" /><br/>
+        <sub><b>会话管理 · 5h / 7 天额度监控 · Cloudflare 外网直连</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/mobile-chat.jpg" alt="MultiCodex 手机端远程对话与模型切换" width="320" /><br/>
+        <sub><b>远程对话 · 切换模型 / 推理强度 / 审批策略 · 实时输出</b></sub>
+      </td>
+    </tr>
+  </table>
 </div>
 
 ---
