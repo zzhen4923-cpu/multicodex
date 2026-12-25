@@ -11,6 +11,7 @@
 [![Android APK](https://img.shields.io/badge/Android-APK%20Ready-34d399?style=for-the-badge&logo=android&logoColor=white)](https://github.com/zzhen4923-cpu/multicodex/releases/latest)
 [![Node.js](https://img.shields.io/badge/Node.js-20%2B-6366f1?style=for-the-badge&logo=nodedotjs&logoColor=white)](package.json)
 [![Codex Protocol](https://img.shields.io/badge/Codex-app--server%20JSON--RPC-0ea5e9?style=for-the-badge)](src/codex-client.ts)
+[![WeChat](https://img.shields.io/badge/WeChat-%E4%BA%A4%E6%B5%81%E7%BE%A4%20weizc19491001-07c160?style=for-the-badge&logo=wechat&logoColor=white)](#-欢迎-star--交流共建)
 
 **🔥 零手机端 ChatGPT 登录 · 扫码即连 · 原生安卓 APK + 手机 PWA · 局域网 / 4G / 5G 穿透 · 一键远程审批命令**
 
@@ -67,7 +68,7 @@ OpenAI 官方推出了 Codex 手机远程控制，但对很多开发者来说有
 ### 更多实用细节
 - 📷 **App 内置摄像头扫码配对**：打开 MultiCodex 安卓 App 点「扫一扫」，扫一下电脑配对页二维码即自动填入地址与 Token，免去手敲网址。
 - 📁 **手机浏览电脑文件夹新建会话**：不用死记 Windows 路径，直接在手机上点选电脑目录开新项目。
-- 🖼️ **手机截屏/拍照直传 Codex**：随手拍下报错或发手机截图，直接交给电脑上的 Codex 分析修复。
+- 📎 **手机任意文件 / 图片直传电脑 Codex**：支持直接从手机多选上传 **PDF / Word / Excel / ZIP / 日志 / 代码 / 手机截图**（单文件最高 60MB，二进制流式直传），自动落盘到本机并交给电脑上的 Codex 读取分析。
 - 🔒 **安全边界清晰**：配对控制台（`/pair`）严格限定仅本机 `localhost` 访问（外网穿透访问自动拦截 `403`）；所有 API 与 WebSocket 均需高强度 Bearer Token 或 10 分钟一次性 6 位配对码鉴权，支持随时一键重置踢出旧设备。
 - 🔀 **无缝兼容正在运行的 Codex 桌面端**：如果电脑开着 Codex 桌面端锁住了某个会话，手机端会自动识别并弹出 **「⑂ 分支继续并立即发送」**，保留 100% 历史上下文无缝续聊。
 
@@ -166,9 +167,12 @@ Codex 桌面端运行期间会给已打开的会话加写入锁。直接点击�
 
 ---
 
-## 🤝 欢迎 Star & 共建
+## 🤝 欢迎 Star & 交流共建
 
 如果 **MultiCodex** 帮你在通勤、出差或躺平的时候顺畅用上了电脑里的 Codex，欢迎点一颗免费的 **⭐ Star** 支持一下！也欢迎提 Issue 或 PR 一起完善（后续计划支持：飞书/Bark 锁屏推送、多机切换、端到端加密自建中继等）。
+
+### 💬 交流群 & 反馈联系
+* **作者微信号**：`weizc19491001`（添加时备注 `MultiCodex`，欢迎交流使用体验、提需求或进交流群，软件内也支持一键复制）
 
 <div align="center">
   <b>Made with ❤️ for Vibe Coding Everywhere</b>

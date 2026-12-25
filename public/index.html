@@ -40,6 +40,9 @@
         </form>
       </details>
       <div id="authError" class="error-banner hidden"></div>
+      <div class="wechat-bar" data-copy-wechat="weizc19491001" title="点击复制微信号">
+        💬 使用交流 / 反馈加微信：<strong>weizc19491001</strong> <span>复制</span>
+      </div>
     </div>
   </div>
 
@@ -104,6 +107,9 @@
         <div class="sidebar-footer-btns">
           <button id="switchServerBtn" class="btn small">切换/扫码</button>
           <button id="logoutBtn" class="btn small danger">断开配对</button>
+        </div>
+        <div class="wechat-bar compact" data-copy-wechat="weizc19491001" title="点击复制微信号">
+          💬 交流微信: <strong>weizc19491001</strong> <span>复制</span>
         </div>
         <div id="serverOriginLabel" class="brand-meta" style="text-align:center;max-width:none;opacity:0.75"></div>
       </div>
@@ -179,15 +185,15 @@
         <div id="attachmentStrip" class="attachment-strip hidden"></div>
 
         <div class="composer-row">
-          <label class="icon-btn attach-btn" title="发送手机图片/截图">
+          <label class="icon-btn attach-btn" title="上传文件或图片给 Codex（支持 PDF/Office/代码/压缩包/图片）">
             📎
-            <input id="imageInput" type="file" accept="image/*" hidden />
+            <input id="fileInput" type="file" multiple hidden />
           </label>
           <textarea
             id="promptInput"
             class="prompt-input"
             rows="1"
-            placeholder="给电脑上的 Codex 发指令... (Enter 发送，Shift+Enter 换行)"
+            placeholder="发指令或点左侧 📎 上传任意文件/图片给 Codex..."
           ></textarea>
           <button id="stopBtn" class="btn danger send-btn hidden" title="中断当前任务">停止</button>
           <button id="sendBtn" class="btn primary send-btn">发送</button>

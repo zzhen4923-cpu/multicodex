@@ -1186,6 +1186,25 @@
     $("stopBtn").classList.toggle("hidden", !running);
   }
 
+  function formatBytes(bytes) {
+    if (!bytes && bytes !== 0) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function fileIconFor(filename) {
+    const lower = String(filename || "").toLowerCase();
+    if (/\.pdf$/.test(lower)) return "📕";
+    if (/\.(xlsx?|csv)$/.test(lower)) return "📊";
+    if (/\.(docx?|txt|md)$/.test(lower)) return "📄";
+    if (/\.(zip|rar|7z|tar|gz)$/.test(lower)) return "📦";
+    if (/\.(mp3|wav|m4a|ogg)$/.test(lower)) return "🎵";
+    if (/\.(mp4|mov|webm)$/.test(lower)) return "🎬";
+    if (/\.(js|ts|py|java|go|rs|c|cpp|json|html|css|sql|sh)$/.test(lower)) return "💻";
+    return "📎";
+  }
+
   function renderAttachments() {
     const strip = $("attachmentStrip");
     if (!state.attachments.length) {
@@ -1198,7 +1217,12 @@
     state.attachments.forEach((a, idx) => {
       const chip = document.createElement("div");
       chip.className = "attach-chip";
-      chip.innerHTML = `<img src="${a.previewUrl}" alt="" /><span>${escapeHtml(a.filename)}</span><button title="移除">✕</button>`;
+      const thumb = a.isImage && a.previewUrl
+        ? `<img src="${a.previewUrl}" alt="" />`
+        : `<span class="attach-file-icon">${fileIconFor(a.filename)}</span>`;
+      chip.innerHTML = `${thumb}<div class="attach-meta"><span class="attach-name">${escapeHtml(
+        a.filename,
+      )}</span><span class="attach-size">${escapeHtml(formatBytes(a.size))}</span></div><button title="移除">✕</button>`;
       chip.querySelector("button").onclick = () => {
         state.attachments.splice(idx, 1);
         renderAttachments();
@@ -1213,7 +1237,7 @@
     lb.innerHTML = "";
   }
 
-  function showLockBanner(pendingText, pendingImages) {
+  function showLockBanner(pendingText, pendingImages, pendingFiles) {
     const lb = $("lockBanner");
     lb.classList.remove("hidden");
     lb.innerHTML = `
@@ -1229,15 +1253,30 @@
     $("dismissLockBtn").onclick = hideLockBanner;
     $("autoForkSendBtn").onclick = () => {
       hideLockBanner();
-      sendMessage({ autoForkIfLocked: true, overrideText: pendingText, overrideImages: pendingImages });
+      sendMessage({
+        autoForkIfLocked: true,
+        overrideText: pendingText,
+        overrideImages: pendingImages,
+        overrideFiles: pendingFiles,
+      });
     };
   }
 
   async function sendMessage(opts = {}) {
     const input = $("promptInput");
     const text = opts.overrideText !== undefined ? opts.overrideText : input.value.trim();
-    const images = opts.overrideImages !== undefined ? opts.overrideImages : state.attachments.map((a) => a.path);
-    if (!text && !images.length) return;
+    const images =
+      opts.overrideImages !== undefined
+        ? opts.overrideImages
+        : state.attachments.filter((a) => a.isImage).map((a) => a.path);
+    const files =
+      opts.overrideFiles !== undefined
+        ? opts.overrideFiles
+        : state.attachments
+            .filter((a) => !a.isImage)
+            .map((a) => ({ path: a.path, filename: a.filename, size: a.size }));
+
+    if (!text && !images.length && !files.length) return;
     if (state.isSending) return;
 
     if (!state.currentThreadId) {
@@ -1264,6 +1303,7 @@
         body: {
           text,
           images,
+          files,
           model: $("modelSelect").value || undefined,
           effort: $("effortSelect").value || undefined,
           approvalPolicy: $("approvalSelect").value || undefined,
@@ -1289,7 +1329,7 @@
         input.value = text;
         state.attachments = prevAttachments;
         renderAttachments();
-        showLockBanner(text, images);
+        showLockBanner(text, images, files);
       } else {
         showToast(err.message);
         input.value = text;
@@ -1525,27 +1565,68 @@
     }
   });
 
-  $("imageInput").onchange = async (e) => {
-    const file = e.target.files?.[0];
+  $("fileInput").onchange = async (e) => {
+    const picked = Array.from(e.target.files || []);
     e.target.value = "";
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
+    if (!picked.length) return;
+    const base = getApiBase();
+    if (!base || !state.token) {
+      showToast("请先连接电脑后再上传文件");
+      return;
+    }
+
+    for (const file of picked) {
       try {
-        showToast("正在上传图片...");
-        const dataUrl = reader.result;
-        const res = await api("/api/uploads", {
-          method: "POST",
-          body: { filename: file.name, dataUrl },
+        showToast(`正在上传 ${file.name} (${formatBytes(file.size)})...`);
+        const res = await fetch(
+          `${base}/api/uploads/raw?filename=${encodeURIComponent(file.name)}`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${state.token}`,
+              "Content-Type": file.type || "application/octet-stream",
+              "X-Filename": encodeURIComponent(file.name),
+            },
+            body: file,
+          },
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `上传失败 (${res.status})`);
+
+        let previewUrl = null;
+        if (data.isImage) {
+          previewUrl = URL.createObjectURL(file);
+        }
+        state.attachments.push({
+          path: data.path,
+          filename: data.filename || file.name,
+          size: data.size ?? file.size,
+          isImage: Boolean(data.isImage),
+          previewUrl,
         });
-        state.attachments.push({ path: res.path, filename: file.name, previewUrl: dataUrl });
         renderAttachments();
+        showToast(`已上传: ${file.name}`);
       } catch (err) {
-        showToast(err.message);
+        showToast(`上传 ${file.name} 失败: ${err.message}`);
       }
-    };
-    reader.readAsDataURL(file);
+    }
   };
+
+  // Click-to-copy WeChat contact pills
+  document.querySelectorAll("[data-copy-wechat]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const wx = el.getAttribute("data-copy-wechat");
+      if (!wx) return;
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(wx).then(
+          () => showToast(`已复制微信号: ${wx}`),
+          () => showToast(`交流微信号: ${wx}`),
+        );
+      } else {
+        showToast(`交流微信号: ${wx}`);
+      }
+    });
+  });
 
   // Thread Menu Popover
   $("threadMoreBtn").onclick = (e) => {

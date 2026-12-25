@@ -39,10 +39,36 @@ function sendJson(res: ServerResponse, status: number, data: unknown, cors = tru
   if (cors) {
     headers["Access-Control-Allow-Origin"] = "*";
     headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
-    headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type";
+    headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Filename";
   }
   res.writeHead(status, headers);
   res.end(body);
+}
+
+function readRawBody(req: IncomingMessage, maxBytes = 60 * 1024 * 1024): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on("data", (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        req.destroy();
+        reject(new Error("文件过大（单文件上限 60MB）"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function sanitizeUploadFilename(rawName: string): string {
+  const base = path.basename(String(rawName || "file")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim();
+  if (!base || base === "." || base === "..") return "file";
+  const ext = path.extname(base).slice(0, 16);
+  const stem = path.basename(base, ext).slice(0, 60) || "file";
+  return `${stem}${ext}`;
 }
 
 function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage, maxBytes = 20 * 1024 * 1024): Promise<T> {
@@ -273,7 +299,7 @@ export function createMultiCodexServer(
         res.writeHead(204, {
           "Access-Control-Allow-Origin": "*",
           "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-          "Access-Control-Allow-Headers": "Authorization, Content-Type",
+          "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Filename",
           "Access-Control-Max-Age": "86400",
         });
         res.end();
@@ -487,6 +513,7 @@ export function createMultiCodexServer(
             const body = await readJsonBody<{
               text?: string;
               images?: string[];
+              files?: Array<{ path: string; filename?: string; size?: number }>;
               model?: string;
               effort?: string;
               approvalPolicy?: string;
@@ -502,11 +529,34 @@ export function createMultiCodexServer(
                 }
               }
             }
-            if (body.text && body.text.trim()) {
-              input.push({ type: "text", text: body.text, text_elements: [] });
+
+            const attachedFiles: Array<{ path: string; filename: string; size?: number }> = [];
+            if (Array.isArray(body.files)) {
+              for (const f of body.files) {
+                if (f && typeof f.path === "string" && fs.existsSync(f.path)) {
+                  attachedFiles.push({
+                    path: f.path,
+                    filename: f.filename || path.basename(f.path),
+                    size: f.size,
+                  });
+                }
+              }
+            }
+
+            let finalText = (body.text || "").trim();
+            if (attachedFiles.length > 0) {
+              const fileListBlock = attachedFiles
+                .map((f) => `- ${f.filename} (本地路径: ${f.path})`)
+                .join("\n");
+              const prefix = `[用户从手机上传了以下文件到本机，可直接读取处理]\n${fileListBlock}`;
+              finalText = finalText ? `${prefix}\n\n${finalText}` : `${prefix}\n\n请查看并分析我上传的文件。`;
+            }
+
+            if (finalText) {
+              input.push({ type: "text", text: finalText, text_elements: [] });
             }
             if (input.length === 0) {
-              sendJson(res, 400, { error: "请输入内容或附带图片" });
+              sendJson(res, 400, { error: "请输入内容或上传文件/图片" });
               return;
             }
 
@@ -641,26 +691,61 @@ export function createMultiCodexServer(
           return;
         }
 
-        // Upload mobile screenshot/image
+        // Upload any file via raw binary stream (fast & memory-safe on mobile, up to 60MB)
+        if (pathname === "/api/uploads/raw" && method === "POST") {
+          const rawNameHeader = req.headers["x-filename"];
+          const rawName =
+            url.searchParams.get("filename") ||
+            (typeof rawNameHeader === "string" ? decodeURIComponent(rawNameHeader) : "file");
+          const mimeType = String(req.headers["content-type"] || "application/octet-stream").split(";")[0].trim();
+          const buf = await readRawBody(req, 60 * 1024 * 1024);
+          if (buf.length === 0) {
+            sendJson(res, 400, { error: "上传的文件为空" });
+            return;
+          }
+          const safeName = sanitizeUploadFilename(rawName);
+          const storedName = `${Date.now()}-${safeName}`;
+          const fullPath = path.join(UPLOADS_DIR, storedName);
+          fs.writeFileSync(fullPath, buf);
+          const isImage =
+            mimeType.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(safeName);
+          sendJson(res, 200, {
+            path: fullPath,
+            filename: safeName,
+            size: buf.length,
+            mimeType,
+            isImage,
+          });
+          return;
+        }
+
+        // Upload file or image via base64 JSON dataUrl (backward-compatible)
         if (pathname === "/api/uploads" && method === "POST") {
-          const body = await readJsonBody<{ filename?: string; dataUrl?: string }>(req, 15 * 1024 * 1024);
-          if (!body.dataUrl || !body.dataUrl.startsWith("data:image/")) {
-            sendJson(res, 400, { error: "仅支持图片上传" });
+          const body = await readJsonBody<{ filename?: string; dataUrl?: string }>(req, 60 * 1024 * 1024);
+          if (!body.dataUrl || !body.dataUrl.startsWith("data:")) {
+            sendJson(res, 400, { error: "文件数据格式无效" });
             return;
           }
-          const match = body.dataUrl.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+          const match = body.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
           if (!match) {
-            sendJson(res, 400, { error: "图片格式无效" });
+            sendJson(res, 400, { error: "文件编码格式无效" });
             return;
           }
-          const ext = match[1].replace(/[^a-zA-Z0-9]/g, "") || "png";
-          const safeBase = String(body.filename || "photo")
-            .replace(/[^a-zA-Z0-9._-]/g, "_")
-            .slice(0, 40);
-          const filename = `${Date.now()}-${safeBase}.${ext}`;
-          const fullPath = path.join(UPLOADS_DIR, filename);
-          fs.writeFileSync(fullPath, Buffer.from(match[2], "base64"));
-          sendJson(res, 200, { path: fullPath, filename });
+          const mimeType = match[1];
+          const safeName = sanitizeUploadFilename(body.filename || "upload");
+          const storedName = `${Date.now()}-${safeName}`;
+          const fullPath = path.join(UPLOADS_DIR, storedName);
+          const buf = Buffer.from(match[2], "base64");
+          fs.writeFileSync(fullPath, buf);
+          const isImage =
+            mimeType.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(safeName);
+          sendJson(res, 200, {
+            path: fullPath,
+            filename: safeName,
+            size: buf.length,
+            mimeType,
+            isImage,
+          });
           return;
         }
 

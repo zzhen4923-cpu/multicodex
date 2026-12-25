@@ -1,6 +1,6 @@
 {
   "name": "multicodex",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Multigravity-style local gateway & mobile PWA remote companion for OpenAI Codex Desktop",
   "private": true,
   "type": "module",

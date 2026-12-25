@@ -195,6 +195,7 @@
     <div class="footer-bar">
       <div class="hint" id="binInfo">Codex 路径: 加载中...</div>
       <div class="actions">
+        <button class="btn" id="copyWechatBtn">💬 交流微信: weizc19491001</button>
         <a class="btn" id="downloadApkBtn" href="/download/MultiCodex.apk" style="text-decoration:none;display:none">📱 下载安卓 APK</a>
         <a class="btn primary" id="openLocalApp" href="/" target="_blank" style="text-decoration:none">在电脑浏览器预览手机端</a>
       </div>
@@ -307,6 +308,7 @@
     document.getElementById("copyLanBtn").onclick = (e) => copyText(snapshot?.lanPairUrl || snapshot?.lanUrl, e.target);
     document.getElementById("copyTunnelBtn").onclick = (e) => copyText(snapshot?.tunnelPairUrl || snapshot?.tunnelUrl, e.target);
     document.getElementById("copyTsBtn").onclick = (e) => copyText(snapshot?.tailscalePairUrl || snapshot?.tailscaleUrl, e.target);
+    document.getElementById("copyWechatBtn").onclick = (e) => copyText("weizc19491001", e.target);
 
     document.getElementById("rotateCodeBtn").onclick = async () => {
       await fetch("/api/desktop/rotate-code", { method: "POST" });
