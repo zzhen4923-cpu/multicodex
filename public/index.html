@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0e14" />
+  <meta id="themeColorMeta" name="theme-color" content="#0b0e14" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="MultiCodex" />
@@ -11,6 +11,20 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("multicodex_theme_v1") || "dark";
+        document.documentElement.setAttribute("data-theme", t);
+        var c = t === "light" ? "#ffffff" : (t === "oled" ? "#000000" : "#0b0e14");
+        var m = document.getElementById("themeColorMeta");
+        if (m) m.setAttribute("content", c);
+        if (window.MultiCodexNative && window.MultiCodexNative.setTheme) {
+          window.MultiCodexNative.setTheme(t);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -92,6 +106,11 @@
       <div id="threadList" class="thread-list"></div>
 
       <div class="sidebar-footer">
+        <div class="theme-switcher" role="group" aria-label="背景主题">
+          <button type="button" class="theme-opt" data-theme-set="light">☀️ 浅色</button>
+          <button type="button" class="theme-opt" data-theme-set="dark">🌙 深色</button>
+          <button type="button" class="theme-opt" data-theme-set="oled">🖤 纯黑</button>
+        </div>
         <div id="quotaBox" class="quota-box">
           <div class="quota-row">
             <span>5h 额度</span>
@@ -130,6 +149,7 @@
 
         <div class="topbar-right">
           <span id="quotaPill" class="quota-pill hidden" title="Codex 使用额度">5h 0%</span>
+          <button id="themeToggleBtn" class="icon-btn" title="切换黑白背景">🌙</button>
           <span id="wsStatusDot" class="status-dot" title="实时连接状态"></span>
           <button id="threadMoreBtn" class="icon-btn hidden" title="会话操作">⋯</button>
         </div>
@@ -193,7 +213,7 @@
             id="promptInput"
             class="prompt-input"
             rows="1"
-            placeholder="发指令或点左侧 📎 上传任意文件/图片给 Codex..."
+            placeholder="给电脑上的 Codex 发指令..."
           ></textarea>
           <button id="stopBtn" class="btn danger send-btn hidden" title="中断当前任务">停止</button>
           <button id="sendBtn" class="btn primary send-btn">发送</button>

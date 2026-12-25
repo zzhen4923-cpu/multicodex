@@ -1,6 +1,9 @@
 (() => {
   const TOKEN_KEY = "multicodex_token_v1";
   const SERVER_URL_KEY = "multicodex_server_url_v1";
+  const THEME_KEY = "multicodex_theme_v1";
+  const LAST_DARK_THEME_KEY = "multicodex_last_dark_v1";
+  const INITIAL_VISIBLE_ITEMS = 32;
 
   const isNativeApp = Boolean(
     window.Capacitor?.isNativePlatform?.() ||
@@ -10,18 +13,21 @@
   const state = {
     serverUrl: null,
     token: null,
+    theme: localStorage.getItem(THEME_KEY) || "dark",
     ws: null,
     wsReconnectTimer: null,
     status: null,
     models: [],
     threads: [],
     workspaces: [],
+    threadCache: new Map(),
     currentThreadId: null,
     currentThread: null,
+    visibleItemLimit: INITIAL_VISIBLE_ITEMS,
     activeTurns: {},
     pendingApprovals: [],
     turnDiffs: {},
-    attachments: [], // { path, filename, previewUrl }
+    attachments: [],
     dirBrowserPath: "",
     isSending: false,
     openCards: new Set(),
@@ -30,15 +36,58 @@
     qrRaf: null,
   };
 
+  const $ = (id) => document.getElementById(id);
+
+  // Register Service Worker for browser PWA only (skip inside Capacitor native WebView)
+  if (!isNativeApp && "serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+
+  // ===== Theme Management (Light / Dark / Pure Black OLED) =====
+  function applyTheme(theme) {
+    const valid = theme === "light" || theme === "oled" ? theme : "dark";
+    state.theme = valid;
+    if (valid !== "light") {
+      localStorage.setItem(LAST_DARK_THEME_KEY, valid);
+    }
+    localStorage.setItem(THEME_KEY, valid);
+    document.documentElement.setAttribute("data-theme", valid);
+
+    const barColor = valid === "light" ? "#ffffff" : valid === "oled" ? "#000000" : "#0b0e14";
+    const meta = $("themeColorMeta");
+    if (meta) meta.setAttribute("content", barColor);
+
+    const toggleBtn = $("themeToggleBtn");
+    if (toggleBtn) {
+      toggleBtn.textContent = valid === "light" ? "☀️" : valid === "oled" ? "🖤" : "🌙";
+      toggleBtn.title = valid === "light" ? "当前浅色，点击切换深色" : "当前深色，点击切换浅色";
+    }
+
+    document.querySelectorAll(".theme-opt[data-theme-set]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-theme-set") === valid);
+    });
+
+    if (window.MultiCodexNative?.setTheme) {
+      try { window.MultiCodexNative.setTheme(valid); } catch {}
+    }
+  }
+
+  function toggleLightDark() {
+    if (state.theme === "light") {
+      const prevDark = localStorage.getItem(LAST_DARK_THEME_KEY) || "dark";
+      applyTheme(prevDark);
+    } else {
+      applyTheme("light");
+    }
+  }
+
+  // ===== URL & Format Helpers =====
   function normalizeServerUrl(raw) {
     let s = String(raw || "").trim();
     if (!s) return "";
-    if (!/^https?:\/\//i.test(s)) {
-      s = "http://" + s;
-    }
+    if (!/^https?:\/\//i.test(s)) s = "http://" + s;
     try {
-      const u = new URL(s);
-      return u.origin;
+      return new URL(s).origin;
     } catch {
       return s.replace(/\/+$/, "");
     }
@@ -58,16 +107,8 @@
     return `${proto}//${u.host}/ws`;
   }
 
-  const $ = (id) => document.getElementById(id);
-
-  // Register Service Worker for browser PWA only (skip inside Capacitor native WebView)
-  if (!isNativeApp && "serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
-  }
-
-  // Toast helper
   let toastTimer = null;
-  function showToast(msg, duration = 2600) {
+  function showToast(msg, duration = 2400) {
     const el = $("toast");
     el.textContent = msg;
     el.classList.remove("hidden");
@@ -75,7 +116,6 @@
     toastTimer = setTimeout(() => el.classList.add("hidden"), duration);
   }
 
-  // Escape & Safe Markdown Renderer
   function escapeHtml(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -89,7 +129,6 @@
     const text = String(raw);
     const codeBlocks = [];
 
-    // Extract fenced code blocks first
     let work = text.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
       const idx = codeBlocks.length;
       codeBlocks.push({ lang: lang || "text", code });
@@ -97,19 +136,14 @@
     });
 
     work = escapeHtml(work);
-
-    // Inline code
     work = work.replace(/`([^`\n]+)`/g, '<code class="inline-code">$1</code>');
-    // Bold & Italic
     work = work.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     work = work.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
-    // Links
     work = work.replace(
       /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
     );
 
-    // Line-level blocks
     const lines = work.split(/\r?\n/);
     const out = [];
     let inUl = false;
@@ -159,7 +193,7 @@
       const encoded = encodeURIComponent(b.code);
       const blockHtml = `<div class="code-block"><div class="code-head"><span>${escapeHtml(
         b.lang,
-      )}</span><button class="copy-code-btn" data-code="${encoded}">复制</button></div><pre><code>${escapeHtml(
+      )}</span><button type="button" class="copy-code-btn" data-code="${encoded}">复制</button></div><pre><code>${escapeHtml(
         b.code,
       )}</code></pre></div>`;
       html = html.replace(`@@CODEBLOCK_${idx}@@`, blockHtml);
@@ -174,15 +208,9 @@
       .split(/\r?\n/)
       .map((line) => {
         const esc = escapeHtml(line);
-        if (line.startsWith("+") && !line.startsWith("+++")) {
-          return `<span class="diff-line diff-add">${esc}</span>`;
-        }
-        if (line.startsWith("-") && !line.startsWith("---")) {
-          return `<span class="diff-line diff-del">${esc}</span>`;
-        }
-        if (line.startsWith("@@")) {
-          return `<span class="diff-line diff-hunk">${esc}</span>`;
-        }
+        if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-line diff-add">${esc}</span>`;
+        if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-line diff-del">${esc}</span>`;
+        if (line.startsWith("@@")) return `<span class="diff-line diff-hunk">${esc}</span>`;
         return `<span class="diff-line">${esc}</span>`;
       })
       .join("");
@@ -203,15 +231,32 @@
     return `${Math.floor(diff / 86400)}天前`;
   }
 
-  // API Helper
+  function formatBytes(bytes) {
+    if (!bytes && bytes !== 0) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function fileIconFor(filename) {
+    const lower = String(filename || "").toLowerCase();
+    if (/\.pdf$/.test(lower)) return "📕";
+    if (/\.(xlsx?|csv)$/.test(lower)) return "📊";
+    if (/\.(docx?|txt|md)$/.test(lower)) return "📄";
+    if (/\.(zip|rar|7z|tar|gz)$/.test(lower)) return "📦";
+    if (/\.(mp3|wav|m4a|ogg)$/.test(lower)) return "🎵";
+    if (/\.(mp4|mov|webm)$/.test(lower)) return "🎬";
+    if (/\.(js|ts|py|java|go|rs|c|cpp|json|html|css|sql|sh)$/.test(lower)) return "💻";
+    return "📎";
+  }
+
+  // ===== API Helper =====
   async function api(url, opts = {}) {
     const base = getApiBase();
     if (!base) throw new Error("请先设置或扫码连接电脑网关地址");
     const fullUrl = /^https?:\/\//i.test(url) ? url : `${base}${url}`;
     const headers = { ...(opts.headers || {}) };
-    if (state.token) {
-      headers["Authorization"] = `Bearer ${state.token}`;
-    }
+    if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
     if (opts.body && !(opts.body instanceof FormData) && !headers["Content-Type"]) {
       headers["Content-Type"] = "application/json";
     }
@@ -234,7 +279,7 @@
     return data;
   }
 
-  // Auth Bootstrap & Pair URL parsing
+  // ===== Auth & Pairing =====
   function parsePairUrl(raw) {
     const str = String(raw || "").trim();
     if (!str) return null;
@@ -255,9 +300,7 @@
     if (m && m[1]) {
       const token = decodeURIComponent(m[1]);
       localStorage.setItem(TOKEN_KEY, token);
-      if (!isNativeApp) {
-        localStorage.setItem(SERVER_URL_KEY, window.location.origin);
-      }
+      if (!isNativeApp) localStorage.setItem(SERVER_URL_KEY, window.location.origin);
       history.replaceState(null, "", window.location.pathname + window.location.search);
     }
     const savedToken = localStorage.getItem(TOKEN_KEY);
@@ -293,7 +336,7 @@
     await Promise.all([loadStatus(), loadThreads()]);
   }
 
-  // In-App Camera QR Scanner
+  // ===== In-App Camera QR Scanner =====
   function stopQrScanner() {
     if (state.qrRaf) {
       cancelAnimationFrame(state.qrRaf);
@@ -375,7 +418,7 @@
     }
   }
 
-  // WebSocket Real-Time Stream
+  // ===== WebSocket Real-Time Stream =====
   function setWsDot(cls, title) {
     const dot = $("wsStatusDot");
     dot.className = `status-dot ${cls}`;
@@ -404,7 +447,7 @@
         setWsDot("ok", "实时连接正常");
         state.activeTurns = msg.payload?.activeTurns || {};
         state.pendingApprovals = msg.payload?.pendingApprovals || [];
-        renderThreadList();
+        syncThreadListIndicators();
         renderApprovals();
         updateComposerRunState();
         return;
@@ -427,7 +470,7 @@
           state.pendingApprovals.push(req);
         }
         renderApprovals();
-        renderThreadList();
+        syncThreadListIndicators();
         notifyUser("Codex 需要你的审批", req?.params?.command || req?.params?.reason || req?.method);
         return;
       }
@@ -436,7 +479,7 @@
         const reqId = msg.payload?.requestId;
         state.pendingApprovals = state.pendingApprovals.filter((a) => a.requestId !== reqId);
         renderApprovals();
-        renderThreadList();
+        syncThreadListIndicators();
         return;
       }
 
@@ -460,7 +503,7 @@
 
   function notifyUser(title, body) {
     if ("vibrate" in navigator) {
-      try { navigator.vibrate([80, 60, 80]); } catch {}
+      try { navigator.vibrate([60, 40, 60]); } catch {}
     }
     if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
       try {
@@ -469,7 +512,140 @@
     }
   }
 
-  // Handle Live Codex Streaming Notifications
+  // ===== O(1) Incremental Streaming Engine =====
+  const dirtyQueue = new Map(); // nodeKey -> { kind, turnId, item, replace }
+  let flushTimer = null;
+
+  function queuePatch(key, task) {
+    const prev = dirtyQueue.get(key);
+    if (prev && prev.replace) {
+      task.replace = true;
+    }
+    dirtyQueue.set(key, task);
+    if (!flushTimer) {
+      flushTimer = setTimeout(flushDirtyPatches, 65);
+    }
+  }
+
+  function isNearBottom() {
+    const tl = $("timeline");
+    return tl.scrollHeight - tl.scrollTop - tl.clientHeight < 130;
+  }
+
+  function scrollTimelineBottom() {
+    const tl = $("timeline");
+    tl.scrollTop = tl.scrollHeight;
+  }
+
+  function createElementFromHtml(html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html.trim();
+    return tpl.content.firstElementChild;
+  }
+
+  function flushDirtyPatches() {
+    flushTimer = null;
+    if (!dirtyQueue.size || !state.currentThread) {
+      dirtyQueue.clear();
+      return;
+    }
+
+    const wrap = $("messagesWrap");
+    const shouldScroll = isNearBottom();
+
+    // Remove empty placeholder if present
+    const emptyHint = wrap.querySelector(".empty-thread-hint");
+    if (emptyHint) emptyHint.remove();
+
+    for (const [key, task] of dirtyQueue.entries()) {
+      const existing = wrap.querySelector(`[data-node-key="${CSS.escape(key)}"]`);
+
+      if (task.kind === "status") {
+        const turn = task.turn;
+        if (turn.status === "inProgress") {
+          if (!existing) {
+            const el = createElementFromHtml(
+              `<div class="turn-status-row" data-node-key="${escapeHtml(key)}"><span class="pulse-dot"></span><span>Codex 正在电脑上执行中...</span></div>`,
+            );
+            if (el) wrap.appendChild(el);
+          }
+        } else {
+          if (existing) existing.remove();
+          if (turn.error) {
+            const errKey = `err:${turn.id}`;
+            if (!wrap.querySelector(`[data-node-key="${CSS.escape(errKey)}"]`)) {
+              const el = createElementFromHtml(
+                `<div class="error-banner" data-node-key="${escapeHtml(errKey)}">执行出错: ${escapeHtml(
+                  turn.error.message || JSON.stringify(turn.error),
+                )}</div>`,
+              );
+              if (el) wrap.appendChild(el);
+            }
+          }
+        }
+        continue;
+      }
+
+      if (task.kind === "diff") {
+        const html = buildTurnDiffHtml(task.turnId, task.diff);
+        const nextEl = createElementFromHtml(html);
+        if (!nextEl) continue;
+        if (existing) existing.replaceWith(nextEl);
+        else insertBeforeActiveStatus(wrap, task.turnId, nextEl);
+        continue;
+      }
+
+      if (task.kind === "item") {
+        const item = task.item;
+        // Fast O(1) text-only patch for streaming items that already exist in DOM!
+        if (existing && !task.replace) {
+          if (item.type === "agentMessage") {
+            existing.innerHTML = renderMarkdown(item.text || "");
+            continue;
+          }
+          if (item.type === "plan") {
+            const body = existing.querySelector(".tool-body");
+            if (body) { body.innerHTML = renderMarkdown(item.text || ""); continue; }
+          }
+          if (item.type === "commandExecution") {
+            const body = existing.querySelector(".tool-body");
+            if (body) { body.textContent = item.aggregatedOutput || "(无输出)"; continue; }
+          }
+          if (item.type === "reasoning") {
+            const body = existing.querySelector(".tool-body");
+            const txt =
+              (Array.isArray(item.summary) ? item.summary.join("\n") : "") ||
+              (Array.isArray(item.content) ? item.content.join("\n") : "");
+            if (body) { body.textContent = txt; continue; }
+          }
+          if (item.type === "fileChange" && (!item.changes || !item.changes.length)) {
+            const body = existing.querySelector(".tool-body");
+            if (body) { body.textContent = item._streamOutput || ""; continue; }
+          }
+        }
+
+        const html = buildThreadItemHtml(task.turnId, item);
+        if (!html) continue;
+        const nextEl = createElementFromHtml(html);
+        if (!nextEl) continue;
+        if (existing) {
+          existing.replaceWith(nextEl);
+        } else {
+          insertBeforeActiveStatus(wrap, task.turnId, nextEl);
+        }
+      }
+    }
+
+    dirtyQueue.clear();
+    if (shouldScroll) scrollTimelineBottom();
+  }
+
+  function insertBeforeActiveStatus(wrap, turnId, el) {
+    const statusNode = wrap.querySelector(`[data-node-key="${CSS.escape("status:" + turnId)}"]`);
+    if (statusNode) wrap.insertBefore(el, statusNode);
+    else wrap.appendChild(el);
+  }
+
   function ensureTurnInCurrent(turnId) {
     if (!state.currentThread) return null;
     if (!Array.isArray(state.currentThread.turns)) state.currentThread.turns = [];
@@ -491,16 +667,6 @@
     return item;
   }
 
-  let renderScheduled = false;
-  function scheduleTimelineRender(scrollBottom = true) {
-    if (renderScheduled) return;
-    renderScheduled = true;
-    requestAnimationFrame(() => {
-      renderScheduled = false;
-      renderTimeline(scrollBottom);
-    });
-  }
-
   function handleCodexNotification(method, params) {
     if (method === "account/rateLimits/updated") {
       renderQuota(params.rateLimits || params);
@@ -515,10 +681,12 @@
         state.activeTurns[threadId] = { threadId, turnId };
         if (threadId === state.currentThreadId) {
           const turn = ensureTurnInCurrent(turnId);
-          if (turn) turn.status = "inProgress";
-          scheduleTimelineRender(true);
+          if (turn) {
+            turn.status = "inProgress";
+            queuePatch(`status:${turnId}`, { kind: "status", turnId, turn });
+          }
         }
-        renderThreadList();
+        syncThreadListIndicators();
         updateComposerRunState();
       }
       return;
@@ -533,32 +701,31 @@
           if (turn) {
             turn.status = params.turn?.status || "completed";
             if (params.turn?.error) turn.error = params.turn.error;
+            queuePatch(`status:${turnId}`, { kind: "status", turnId, turn });
           }
-          scheduleTimelineRender(true);
+          state.threadCache.set(threadId, state.currentThread);
           notifyUser("Codex 任务已完成", state.currentThread.name || "点击查看结果");
         }
-        renderThreadList();
+        syncThreadListIndicators();
         updateComposerRunState();
-        // Refresh quota softly
         loadStatus(true).catch(() => {});
       }
       return;
     }
 
     if (method === "thread/name/updated" && threadId) {
+      const nextName = params.threadName || params.name;
       const t = state.threads.find((x) => x.id === threadId);
-      if (t) t.name = params.threadName || params.name;
+      if (t) t.name = nextName;
       if (state.currentThread && state.currentThread.id === threadId) {
-        state.currentThread.name = params.threadName || params.name;
-        $("activeTitle").textContent = state.currentThread.name || state.currentThread.preview || "未命名会话";
+        state.currentThread.name = nextName;
+        $("activeTitle").textContent = nextName || state.currentThread.preview || "未命名会话";
       }
       renderThreadList();
       return;
     }
 
-    if (!threadId || threadId !== state.currentThreadId || !state.currentThread) {
-      return;
-    }
+    if (!threadId || threadId !== state.currentThreadId || !state.currentThread) return;
 
     const turnId = params.turnId || state.activeTurns[threadId]?.turnId || "live";
     const turn = ensureTurnInCurrent(turnId);
@@ -566,35 +733,33 @@
 
     if (method === "item/started" && params.item) {
       const idx = turn.items.findIndex((i) => i.id === params.item.id);
-      if (idx >= 0) turn.items[idx] = { ...turn.items[idx], ...params.item };
-      else turn.items.push(params.item);
-      scheduleTimelineRender(true);
+      const merged = idx >= 0 ? { ...turn.items[idx], ...params.item } : params.item;
+      if (idx >= 0) turn.items[idx] = merged;
+      else turn.items.push(merged);
+      queuePatch(`item:${turnId}:${merged.id}`, { kind: "item", turnId, item: merged, replace: true });
       return;
     }
 
     if (method === "item/completed" && params.item) {
       const idx = turn.items.findIndex((i) => i.id === params.item.id);
-      if (idx >= 0) {
-        const prev = turn.items[idx];
-        turn.items[idx] = { ...prev, ...params.item };
-      } else {
-        turn.items.push(params.item);
-      }
-      scheduleTimelineRender(true);
+      const merged = idx >= 0 ? { ...turn.items[idx], ...params.item } : params.item;
+      if (idx >= 0) turn.items[idx] = merged;
+      else turn.items.push(merged);
+      queuePatch(`item:${turnId}:${merged.id}`, { kind: "item", turnId, item: merged, replace: true });
       return;
     }
 
     if (method === "item/agentMessage/delta") {
       const item = ensureItemInTurn(turn, params.itemId, { type: "agentMessage", text: "" });
       item.text = (item.text || "") + (params.delta || "");
-      scheduleTimelineRender(true);
+      queuePatch(`item:${turnId}:${item.id}`, { kind: "item", turnId, item, replace: false });
       return;
     }
 
     if (method === "item/plan/delta") {
       const item = ensureItemInTurn(turn, params.itemId, { type: "plan", text: "" });
       item.text = (item.text || "") + (params.delta || "");
-      scheduleTimelineRender(true);
+      queuePatch(`item:${turnId}:${item.id}`, { kind: "item", turnId, item, replace: false });
       return;
     }
 
@@ -603,7 +768,7 @@
       const sIdx = Number(params.summaryIndex || 0);
       if (!Array.isArray(item.summary)) item.summary = [];
       item.summary[sIdx] = (item.summary[sIdx] || "") + (params.delta || "");
-      scheduleTimelineRender(true);
+      queuePatch(`item:${turnId}:${item.id}`, { kind: "item", turnId, item, replace: false });
       return;
     }
 
@@ -612,7 +777,7 @@
       if (!Array.isArray(item.content)) item.content = [""];
       const last = Math.max(0, item.content.length - 1);
       item.content[last] = (item.content[last] || "") + (params.delta || "");
-      scheduleTimelineRender(true);
+      queuePatch(`item:${turnId}:${item.id}`, { kind: "item", turnId, item, replace: false });
       return;
     }
 
@@ -624,7 +789,7 @@
         aggregatedOutput: "",
       });
       item.aggregatedOutput = (item.aggregatedOutput || "") + (params.delta || "");
-      scheduleTimelineRender(true);
+      queuePatch(`item:${turnId}:${item.id}`, { kind: "item", turnId, item, replace: false });
       return;
     }
 
@@ -636,17 +801,17 @@
         _streamOutput: "",
       });
       item._streamOutput = (item._streamOutput || "") + (params.delta || "");
-      scheduleTimelineRender(true);
+      queuePatch(`item:${turnId}:${item.id}`, { kind: "item", turnId, item, replace: false });
       return;
     }
 
     if (method === "turn/diff/updated") {
       state.turnDiffs[turnId] = params.diff || "";
-      scheduleTimelineRender(true);
+      queuePatch(`diff:${turnId}`, { kind: "diff", turnId, diff: state.turnDiffs[turnId] });
     }
   }
 
-  // Data Loading
+  // ===== Data Loading =====
   async function loadStatus(silent = false) {
     try {
       const data = await api("/api/status");
@@ -662,6 +827,7 @@
       renderModels();
       renderQuota(data.rateLimits?.rateLimits || data.rateLimits);
       renderApprovals();
+      syncThreadListIndicators();
       updateComposerRunState();
     } catch (err) {
       if (!silent) showToast(err.message);
@@ -717,13 +883,7 @@
     }
   }
 
-  function renderThreadList() {
-    const list = $("threadList");
-    if (!state.threads.length) {
-      list.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px">暂无会话，点击上方新建</div>`;
-      return;
-    }
-
+  function updateDrawerBadge() {
     const totalPending = state.pendingApprovals.length;
     const badge = $("drawerBadge");
     if (totalPending > 0) {
@@ -732,11 +892,42 @@
     } else {
       badge.classList.add("hidden");
     }
+  }
 
-    list.innerHTML = "";
+  // O(1) update of active/running/approval dots without rebuilding sidebar DOM
+  function syncThreadListIndicators() {
+    updateDrawerBadge();
+    const list = $("threadList");
+    list.querySelectorAll(".thread-item[data-tid]").forEach((btn) => {
+      const tid = btn.dataset.tid;
+      btn.classList.toggle("active", tid === state.currentThreadId);
+      const slot = btn.querySelector(".thread-dot-slot");
+      if (!slot) return;
+      const isRunning = Boolean(state.activeTurns[tid]);
+      const hasApproval = state.pendingApprovals.some((a) => a.params?.threadId === tid);
+      slot.innerHTML = hasApproval
+        ? '<span class="warn-dot" title="等待审批"></span>'
+        : isRunning
+        ? '<span class="pulse-dot" title="运行中"></span>'
+        : "";
+    });
+  }
+
+  function renderThreadList() {
+    const list = $("threadList");
+    updateDrawerBadge();
+
+    if (!state.threads.length) {
+      list.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px">暂无会话，点击上方新建</div>`;
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
     for (const t of state.threads) {
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.className = `thread-item${t.id === state.currentThreadId ? " active" : ""}`;
+      btn.dataset.tid = t.id;
       const isRunning = Boolean(state.activeTurns[t.id]);
       const hasApproval = state.pendingApprovals.some((a) => a.params?.threadId === t.id);
       const title = t.name || t.preview || "未命名会话";
@@ -744,50 +935,74 @@
       btn.innerHTML = `
         <div class="thread-item-top">
           <span class="thread-item-title">${escapeHtml(title)}</span>
-          ${hasApproval ? '<span class="warn-dot" title="等待审批"></span>' : isRunning ? '<span class="pulse-dot" title="运行中"></span>' : ""}
+          <span class="thread-dot-slot">${hasApproval ? '<span class="warn-dot" title="等待审批"></span>' : isRunning ? '<span class="pulse-dot" title="运行中"></span>' : ""}</span>
         </div>
         <div class="thread-item-meta">
           <span class="cwd-tag">${escapeHtml(shortFolder(t.cwd))}</span>
           <span>${escapeHtml(formatRelTime(t.updatedAt))}</span>
         </div>
       `;
-      btn.onclick = () => {
-        selectThread(t.id);
-        closeDrawer();
-      };
-      list.appendChild(btn);
+      frag.appendChild(btn);
     }
+    list.innerHTML = "";
+    list.appendChild(frag);
   }
 
-  async function selectThread(threadId) {
+  function countThreadItems(thread) {
+    if (!thread?.turns) return 0;
+    let total = 0;
+    for (const t of thread.turns) total += (t.items || []).length;
+    return total;
+  }
+
+  async function selectThread(threadId, forceRefresh = false) {
     state.currentThreadId = threadId;
+    state.visibleItemLimit = INITIAL_VISIBLE_ITEMS;
     state.openCards.clear();
     state.closedCards.clear();
+    dirtyQueue.clear();
     hideLockBanner();
-    renderThreadList();
+    syncThreadListIndicators();
+
     $("emptyState").classList.add("hidden");
     $("messagesWrap").classList.remove("hidden");
     $("threadMoreBtn").classList.remove("hidden");
-    $("messagesWrap").innerHTML = `<div style="padding:30px;text-align:center;color:var(--muted);font-size:13px">正在同步桌面端会话内容...</div>`;
+
+    // 0ms instant render from cache if previously opened!
+    const cached = !forceRefresh ? state.threadCache.get(threadId) : null;
+    if (cached) {
+      state.currentThread = cached;
+      applyThreadHeader(cached);
+      renderFullTimeline(true);
+    } else {
+      const meta = state.threads.find((x) => x.id === threadId);
+      if (meta) applyThreadHeader(meta);
+      $("messagesWrap").innerHTML = `<div style="padding:28px;text-align:center;color:var(--muted);font-size:13px">正在同步桌面端会话...</div>`;
+    }
 
     try {
       const data = await api(`/api/threads/${encodeURIComponent(threadId)}`);
-      state.currentThread = data.thread || data;
-      if (data.activeTurn) {
-        state.activeTurns[threadId] = data.activeTurn;
+      if (state.currentThreadId !== threadId) return; // User switched away while loading
+      const fresh = data.thread || data;
+      const prevCount = cached ? countThreadItems(cached) : -1;
+      state.threadCache.set(threadId, fresh);
+      state.currentThread = fresh;
+      if (data.activeTurn) state.activeTurns[threadId] = data.activeTurn;
+      applyThreadHeader(fresh);
+      if (!cached || countThreadItems(fresh) !== prevCount || forceRefresh) {
+        renderFullTimeline(true);
       }
-      $("activeTitle").textContent =
-        state.currentThread.name || state.currentThread.preview || "未命名会话";
-      $("activeCwd").textContent = state.currentThread.cwd || "";
-      if (state.currentThread.model) {
-        $("modelSelect").value = state.currentThread.model;
-      }
-      renderTimeline("force");
       updateComposerRunState();
       renderApprovals();
     } catch (err) {
       showToast(err.message);
     }
+  }
+
+  function applyThreadHeader(t) {
+    $("activeTitle").textContent = t.name || t.preview || "未命名会话";
+    $("activeCwd").textContent = t.cwd || "";
+    if (t.model) $("modelSelect").value = t.model;
   }
 
   function isCardOpen(cardId, defaultOpen = false) {
@@ -796,114 +1011,46 @@
     return defaultOpen;
   }
 
-  function renderTimeline(scrollMode = false) {
-    const wrap = $("messagesWrap");
-    const tl = $("timeline");
-    const wasNearBottom = tl.scrollHeight - tl.scrollTop - tl.clientHeight < 130;
-
-    if (!state.currentThread) {
-      $("emptyState").classList.remove("hidden");
-      wrap.classList.add("hidden");
-      return;
-    }
-
-    const turns = state.currentThread.turns || [];
-    const htmlParts = [];
-
-    if (turns.length === 0) {
-      htmlParts.push(
-        `<div style="padding:28px 12px;text-align:center;color:var(--muted);font-size:13px">新会话已准备就绪，在下方输入指令让电脑上的 Codex 开始干活吧。</div>`,
-      );
-    }
-
-    for (const turn of turns) {
-      const items = turn.items || [];
-      for (const item of items) {
-        htmlParts.push(renderThreadItem(item));
-      }
-
-      if (state.turnDiffs[turn.id]) {
-        const diffId = `diff:${turn.id}`;
-        htmlParts.push(`
-          <details class="tool-card" data-card-id="${escapeHtml(diffId)}"${isCardOpen(diffId, false) ? " open" : ""}>
-            <summary>
-              <span class="tool-icon">±</span>
-              <span class="tool-title">本轮汇总代码变更 (Unified Diff)</span>
-              <span class="tool-badge ok">Diff</span>
-            </summary>
-            <div class="tool-body">${renderUnifiedDiff(state.turnDiffs[turn.id])}</div>
-          </details>
-        `);
-      }
-
-      if (turn.status === "inProgress") {
-        htmlParts.push(
-          `<div class="turn-status-row"><span class="pulse-dot"></span><span>Codex 正在电脑上执行中...</span></div>`,
-        );
-      } else if (turn.error) {
-        htmlParts.push(
-          `<div class="error-banner">执行出错: ${escapeHtml(turn.error.message || JSON.stringify(turn.error))}</div>`,
-        );
-      }
-    }
-
-    wrap.innerHTML = htmlParts.join("\n");
-
-    // Preserve user accordion toggle state across streaming re-renders
-    wrap.querySelectorAll("details.tool-card[data-card-id]").forEach((det) => {
-      det.addEventListener("toggle", () => {
-        const cid = det.dataset.cardId;
-        if (!cid) return;
-        if (det.open) {
-          state.openCards.add(cid);
-          state.closedCards.delete(cid);
-        } else {
-          state.closedCards.add(cid);
-          state.openCards.delete(cid);
-        }
-      });
-    });
-
-    // Bind copy buttons
-    wrap.querySelectorAll(".copy-code-btn").forEach((btn) => {
-      btn.onclick = () => {
-        const code = decodeURIComponent(btn.dataset.code || "");
-        navigator.clipboard.writeText(code).then(() => {
-          btn.textContent = "已复制";
-          setTimeout(() => (btn.textContent = "复制"), 1400);
-        });
-      };
-    });
-
-    if (scrollMode === "force" || (scrollMode === true && wasNearBottom)) {
-      tl.scrollTop = tl.scrollHeight;
-    }
+  function buildTurnDiffHtml(turnId, diff) {
+    const diffKey = `diff:${turnId}`;
+    return `
+      <details class="tool-card" data-node-key="${escapeHtml(diffKey)}" data-card-id="${escapeHtml(diffKey)}"${
+        isCardOpen(diffKey, false) ? " open" : ""
+      }>
+        <summary>
+          <span class="tool-icon">±</span>
+          <span class="tool-title">本轮汇总代码变更 (Unified Diff)</span>
+          <span class="tool-badge ok">Diff</span>
+        </summary>
+        <div class="tool-body">${renderUnifiedDiff(diff)}</div>
+      </details>
+    `;
   }
 
-  function renderThreadItem(item) {
+  function buildThreadItemHtml(turnId, item) {
     if (!item || !item.type) return "";
+    const nodeKey = `item:${turnId}:${item.id || item.type}`;
 
     if (item.type === "userMessage") {
       const chunks = [];
       for (const c of item.content || []) {
-        if (c.type === "text" && c.text) {
-          chunks.push(escapeHtml(c.text));
-        } else if (c.type === "localImage" || c.type === "image") {
+        if (c.type === "text" && c.text) chunks.push(escapeHtml(c.text));
+        else if (c.type === "localImage" || c.type === "image") {
           chunks.push(`<span class="msg-user-img-tag">🖼 图片附件</span>`);
         }
       }
-      return `<div class="msg-user">${chunks.join("\n")}</div>`;
+      return `<div class="msg-user" data-node-key="${escapeHtml(nodeKey)}">${chunks.join("\n")}</div>`;
     }
 
     if (item.type === "agentMessage") {
-      return `<div class="msg-agent">${renderMarkdown(item.text || "")}</div>`;
+      return `<div class="msg-agent" data-node-key="${escapeHtml(nodeKey)}">${renderMarkdown(item.text || "")}</div>`;
     }
 
-    const cardId = `item:${item.id || item.type}`;
+    const cardId = nodeKey;
 
     if (item.type === "plan") {
       return `
-        <details class="tool-card" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, true) ? " open" : ""}>
+        <details class="tool-card" data-node-key="${escapeHtml(nodeKey)}" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, true) ? " open" : ""}>
           <summary>
             <span class="tool-icon">📋</span>
             <span class="tool-title">执行计划</span>
@@ -920,7 +1067,7 @@
       const bodyText = summary || content;
       if (!bodyText.trim()) return "";
       return `
-        <details class="tool-card" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, false) ? " open" : ""}>
+        <details class="tool-card" data-node-key="${escapeHtml(nodeKey)}" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, false) ? " open" : ""}>
           <summary>
             <span class="tool-icon">💭</span>
             <span class="tool-title">思考过程</span>
@@ -938,7 +1085,7 @@
         st === "inProgress" ? "运行中" : item.exitCode !== null && item.exitCode !== undefined ? `exit ${item.exitCode}` : st;
       const out = item.aggregatedOutput || "(无输出)";
       return `
-        <details class="tool-card" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, st === "inProgress") ? " open" : ""}>
+        <details class="tool-card" data-node-key="${escapeHtml(nodeKey)}" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, st === "inProgress") ? " open" : ""}>
           <summary>
             <span class="tool-icon">❯</span>
             <span class="tool-title">${escapeHtml(item.command || "执行命令")}</span>
@@ -957,14 +1104,14 @@
           ? changes
               .map(
                 (c) =>
-                  `<div style="margin-bottom:8px"><strong style="color:#a5b4fc">${escapeHtml(c.path)}</strong>\n${renderUnifiedDiff(
+                  `<div style="margin-bottom:8px"><strong style="color:var(--indigo)">${escapeHtml(c.path)}</strong>\n${renderUnifiedDiff(
                     c.diff || "",
                   )}</div>`,
               )
               .join("")
           : escapeHtml(item._streamOutput || "");
       return `
-        <details class="tool-card" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, false) ? " open" : ""}>
+        <details class="tool-card" data-node-key="${escapeHtml(nodeKey)}" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, false) ? " open" : ""}>
           <summary>
             <span class="tool-icon">✎</span>
             <span class="tool-title">${escapeHtml(paths)}</span>
@@ -980,7 +1127,7 @@
       const st = item.status || "completed";
       const body = JSON.stringify({ arguments: item.arguments, result: item.result, error: item.error }, null, 2);
       return `
-        <details class="tool-card" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, false) ? " open" : ""}>
+        <details class="tool-card" data-node-key="${escapeHtml(nodeKey)}" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, false) ? " open" : ""}>
           <summary>
             <span class="tool-icon">⚙</span>
             <span class="tool-title">${escapeHtml(name)}</span>
@@ -994,7 +1141,7 @@
     if (item.type === "webSearch") {
       const query = item.query || item.action?.query || item.action?.url || "网页查询";
       return `
-        <details class="tool-card" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, false) ? " open" : ""}>
+        <details class="tool-card" data-node-key="${escapeHtml(nodeKey)}" data-card-id="${escapeHtml(cardId)}"${isCardOpen(cardId, false) ? " open" : ""}>
           <summary>
             <span class="tool-icon">🌐</span>
             <span class="tool-title">联网检索: ${escapeHtml(query)}</span>
@@ -1008,7 +1155,103 @@
     return "";
   }
 
-  // Interactive Approvals & User Input Tray
+  // Full windowed render (only used on thread open / load-more, NEVER during streaming!)
+  function renderFullTimeline(scrollBottom = false) {
+    const wrap = $("messagesWrap");
+    if (!state.currentThread) {
+      $("emptyState").classList.remove("hidden");
+      wrap.classList.add("hidden");
+      return;
+    }
+
+    const turns = state.currentThread.turns || [];
+    const entries = [];
+    for (const turn of turns) {
+      for (const item of turn.items || []) {
+        const html = buildThreadItemHtml(turn.id, item);
+        if (html) entries.push(html);
+      }
+      if (state.turnDiffs[turn.id]) {
+        entries.push(buildTurnDiffHtml(turn.id, state.turnDiffs[turn.id]));
+      }
+      if (turn.status === "inProgress") {
+        entries.push(
+          `<div class="turn-status-row" data-node-key="status:${escapeHtml(turn.id)}"><span class="pulse-dot"></span><span>Codex 正在电脑上执行中...</span></div>`,
+        );
+      } else if (turn.error) {
+        entries.push(
+          `<div class="error-banner" data-node-key="err:${escapeHtml(turn.id)}">执行出错: ${escapeHtml(
+            turn.error.message || JSON.stringify(turn.error),
+          )}</div>`,
+        );
+      }
+    }
+
+    if (entries.length === 0) {
+      wrap.innerHTML = `<div class="empty-thread-hint" style="padding:28px 12px;text-align:center;color:var(--muted);font-size:13px">新会话已准备就绪，在下方输入指令或点 📎 上传文件让电脑上的 Codex 开始干活吧。</div>`;
+      return;
+    }
+
+    const hiddenCount = Math.max(0, entries.length - state.visibleItemLimit);
+    const slice = hiddenCount > 0 ? entries.slice(hiddenCount) : entries;
+    const prefix =
+      hiddenCount > 0
+        ? `<button type="button" class="btn small load-more-btn" data-load-more="1">↑ 加载更早的 ${hiddenCount} 条记录</button>`
+        : "";
+
+    wrap.innerHTML = prefix + slice.join("\n");
+
+    if (scrollBottom) scrollTimelineBottom();
+  }
+
+  // ===== Event Delegation on Timeline & Thread List (Zero per-item listener overhead!) =====
+  $("messagesWrap").addEventListener("click", (e) => {
+    const copyBtn = e.target.closest(".copy-code-btn");
+    if (copyBtn) {
+      const code = decodeURIComponent(copyBtn.dataset.code || "");
+      navigator.clipboard?.writeText(code).then(() => {
+        copyBtn.textContent = "已复制";
+        setTimeout(() => (copyBtn.textContent = "复制"), 1400);
+      });
+      return;
+    }
+    const moreBtn = e.target.closest("[data-load-more]");
+    if (moreBtn) {
+      const tl = $("timeline");
+      const oldHeight = tl.scrollHeight;
+      state.visibleItemLimit += 40;
+      renderFullTimeline(false);
+      tl.scrollTop = tl.scrollHeight - oldHeight;
+    }
+  });
+
+  $("messagesWrap").addEventListener(
+    "toggle",
+    (e) => {
+      const det = e.target;
+      if (det && det.matches && det.matches("details.tool-card[data-card-id]")) {
+        const cid = det.dataset.cardId;
+        if (!cid) return;
+        if (det.open) {
+          state.openCards.add(cid);
+          state.closedCards.delete(cid);
+        } else {
+          state.closedCards.add(cid);
+          state.openCards.delete(cid);
+        }
+      }
+    },
+    true,
+  );
+
+  $("threadList").addEventListener("click", (e) => {
+    const item = e.target.closest(".thread-item[data-tid]");
+    if (!item) return;
+    closeDrawer();
+    selectThread(item.dataset.tid);
+  });
+
+  // ===== Interactive Approvals =====
   function renderApprovals() {
     const tray = $("approvalTray");
     const items = state.pendingApprovals;
@@ -1041,8 +1284,7 @@
           </div>
         `;
         card.querySelectorAll("button[data-dec]").forEach((btn) => {
-          btn.onclick = () =>
-            respondApproval(req.requestId, { decision: btn.dataset.dec });
+          btn.onclick = () => respondApproval(req.requestId, { decision: btn.dataset.dec });
         });
       } else if (req.method === "item/fileChange/requestApproval") {
         card.innerHTML = `
@@ -1056,8 +1298,7 @@
           </div>
         `;
         card.querySelectorAll("button[data-dec]").forEach((btn) => {
-          btn.onclick = () =>
-            respondApproval(req.requestId, { decision: btn.dataset.dec });
+          btn.onclick = () => respondApproval(req.requestId, { decision: btn.dataset.dec });
         });
       } else if (req.method === "item/permissions/requestApproval") {
         const granted = {};
@@ -1079,11 +1320,10 @@
         card.querySelectorAll("button[data-scope]").forEach((btn) => {
           btn.onclick = () => {
             const sc = btn.dataset.scope;
-            if (sc === "deny") {
-              respondApproval(req.requestId, { permissions: {}, scope: "turn" });
-            } else {
-              respondApproval(req.requestId, { permissions: granted, scope: sc });
-            }
+            respondApproval(
+              req.requestId,
+              sc === "deny" ? { permissions: {}, scope: "turn" } : { permissions: granted, scope: sc },
+            );
           };
         });
       } else if (req.method === "execCommandApproval" || req.method === "applyPatchApproval") {
@@ -1173,36 +1413,17 @@
       });
       state.pendingApprovals = state.pendingApprovals.filter((a) => a.requestId !== requestId);
       renderApprovals();
-      renderThreadList();
+      syncThreadListIndicators();
       showToast("已提交审批");
     } catch (err) {
       showToast(err.message);
     }
   }
 
-  // Composer Actions
+  // ===== Composer & Attachments =====
   function updateComposerRunState() {
     const running = Boolean(state.currentThreadId && state.activeTurns[state.currentThreadId]);
     $("stopBtn").classList.toggle("hidden", !running);
-  }
-
-  function formatBytes(bytes) {
-    if (!bytes && bytes !== 0) return "";
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-
-  function fileIconFor(filename) {
-    const lower = String(filename || "").toLowerCase();
-    if (/\.pdf$/.test(lower)) return "📕";
-    if (/\.(xlsx?|csv)$/.test(lower)) return "📊";
-    if (/\.(docx?|txt|md)$/.test(lower)) return "📄";
-    if (/\.(zip|rar|7z|tar|gz)$/.test(lower)) return "📦";
-    if (/\.(mp3|wav|m4a|ogg)$/.test(lower)) return "🎵";
-    if (/\.(mp4|mov|webm)$/.test(lower)) return "🎬";
-    if (/\.(js|ts|py|java|go|rs|c|cpp|json|html|css|sql|sh)$/.test(lower)) return "💻";
-    return "📎";
   }
 
   function renderAttachments() {
@@ -1217,12 +1438,13 @@
     state.attachments.forEach((a, idx) => {
       const chip = document.createElement("div");
       chip.className = "attach-chip";
-      const thumb = a.isImage && a.previewUrl
-        ? `<img src="${a.previewUrl}" alt="" />`
-        : `<span class="attach-file-icon">${fileIconFor(a.filename)}</span>`;
+      const thumb =
+        a.isImage && a.previewUrl
+          ? `<img src="${a.previewUrl}" alt="" />`
+          : `<span class="attach-file-icon">${fileIconFor(a.filename)}</span>`;
       chip.innerHTML = `${thumb}<div class="attach-meta"><span class="attach-name">${escapeHtml(
         a.filename,
-      )}</span><span class="attach-size">${escapeHtml(formatBytes(a.size))}</span></div><button title="移除">✕</button>`;
+      )}</span><span class="attach-size">${escapeHtml(formatBytes(a.size))}</span></div><button type="button" title="移除">✕</button>`;
       chip.querySelector("button").onclick = () => {
         state.attachments.splice(idx, 1);
         renderAttachments();
@@ -1243,7 +1465,7 @@
     lb.innerHTML = `
       <div class="approval-card">
         <div class="approval-head"><span>🔒 该会话正被电脑 Codex 桌面端打开占用</span></div>
-        <div class="approval-reason">Codex 桌面端会锁定正在打开的会话写入权。你可以点下方「分支继续」保留完整上下文并立刻发送刚才的消息；或在电脑上退出 Codex 桌面端后直接原会话续写。</div>
+        <div class="approval-reason">Codex 桌面端会锁定正在打开的会话写入权。点下方「分支继续」可保留完整上下文并立刻发送；或在电脑上退出 Codex 桌面端后原会话续写。</div>
         <div class="approval-actions">
           <button id="autoForkSendBtn" class="btn primary">⑂ 分支继续并立即发送</button>
           <button id="dismissLockBtn" class="btn">取消</button>
@@ -1314,13 +1536,14 @@
       if (res.forked && res.forkedThread?.id) {
         state.currentThreadId = res.forkedThread.id;
         state.currentThread = res.forkedThread;
+        state.threadCache.set(res.forkedThread.id, res.forkedThread);
         $("activeTitle").textContent =
           (state.currentThread.name || state.currentThread.preview || "分支会话") + " (分支)";
         $("activeCwd").textContent = state.currentThread.cwd || "";
         if (res.turn?.id) {
           state.activeTurns[state.currentThreadId] = { threadId: state.currentThreadId, turnId: res.turn.id };
         }
-        renderTimeline("force");
+        renderFullTimeline(true);
         loadThreads().catch(() => {});
         showToast("已从桌面会话分支并发送");
       }
@@ -1356,14 +1579,12 @@
     }
   }
 
-  // New Thread Modal & Windows Directory Browser
+  // ===== New Thread Modal & Windows Directory Browser =====
   function openNewThreadModal() {
     $("newThreadModal").classList.remove("hidden");
     $("dirBrowser").classList.add("hidden");
     const cwdInput = $("newCwdInput");
-    if (!cwdInput.value && state.workspaces.length > 0) {
-      cwdInput.value = state.workspaces[0];
-    }
+    if (!cwdInput.value && state.workspaces.length > 0) cwdInput.value = state.workspaces[0];
     const box = $("recentDirsBox");
     box.innerHTML = "";
     state.workspaces.slice(0, 6).forEach((w) => {
@@ -1415,7 +1636,7 @@
     }
   }
 
-  // Drawer helpers
+  // ===== Drawer + Touch Edge Swipe Gestures =====
   function openDrawer() {
     $("sidebar").classList.add("open");
     $("drawerBackdrop").classList.remove("hidden");
@@ -1425,7 +1646,43 @@
     $("drawerBackdrop").classList.add("hidden");
   }
 
-  // Wire Event Listeners
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let swipeTracking = false;
+  document.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
+      const drawerOpen = $("sidebar").classList.contains("open");
+      swipeTracking = drawerOpen || touchStartX <= 30;
+    },
+    { passive: true },
+  );
+  document.addEventListener(
+    "touchend",
+    (e) => {
+      if (!swipeTracking || !e.changedTouches.length) return;
+      swipeTracking = false;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - touchStartX;
+      const dy = Math.abs(t.clientY - touchStartY);
+      if (dy > 60) return;
+      const drawerOpen = $("sidebar").classList.contains("open");
+      if (!drawerOpen && touchStartX <= 30 && dx > 52) openDrawer();
+      else if (drawerOpen && dx < -56) closeDrawer();
+    },
+    { passive: true },
+  );
+
+  // ===== Wire Event Listeners =====
+  $("themeToggleBtn").onclick = toggleLightDark;
+  document.querySelectorAll(".theme-opt[data-theme-set]").forEach((btn) => {
+    btn.addEventListener("click", () => applyTheme(btn.getAttribute("data-theme-set")));
+  });
+
   $("scanQrBtn").onclick = startQrScanner;
   $("closeQrBtn").onclick = stopQrScanner;
 
@@ -1472,7 +1729,8 @@
     if (!raw) return;
 
     const parsed = parsePairUrl(raw);
-    const serverUrl = parsed?.serverUrl || normalizeServerUrl($("serverUrlInput").value || (!isNativeApp ? window.location.origin : ""));
+    const serverUrl =
+      parsed?.serverUrl || normalizeServerUrl($("serverUrlInput").value || (!isNativeApp ? window.location.origin : ""));
     const tok = parsed?.token || raw;
 
     if (!serverUrl) {
@@ -1509,9 +1767,7 @@
   $("browseDirBtn").onclick = () => {
     const b = $("dirBrowser");
     b.classList.toggle("hidden");
-    if (!b.classList.contains("hidden")) {
-      loadDirBrowser($("newCwdInput").value || "");
-    }
+    if (!b.classList.contains("hidden")) loadDirBrowser($("newCwdInput").value || "");
   };
   $("dirSelectBtn").onclick = () => {
     $("newCwdInput").value = state.dirBrowserPath;
@@ -1533,9 +1789,7 @@
       });
       $("newThreadModal").classList.add("hidden");
       await loadThreads();
-      if (res.thread?.id) {
-        await selectThread(res.thread.id);
-      }
+      if (res.thread?.id) await selectThread(res.thread.id, true);
       showToast("已创建新会话");
     } catch (err) {
       showToast(err.message);
@@ -1551,12 +1805,12 @@
   };
   $("refreshThreadsBtn").onclick = () => loadThreads($("threadSearch").value);
 
-  $("sendBtn").onclick = sendMessage;
+  $("sendBtn").onclick = () => sendMessage();
   $("stopBtn").onclick = interruptCurrentTurn;
 
   $("promptInput").addEventListener("input", (e) => {
     e.target.style.height = "auto";
-    e.target.style.height = Math.min(140, e.target.scrollHeight) + "px";
+    e.target.style.height = Math.min(132, e.target.scrollHeight) + "px";
   });
   $("promptInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -1578,25 +1832,19 @@
     for (const file of picked) {
       try {
         showToast(`正在上传 ${file.name} (${formatBytes(file.size)})...`);
-        const res = await fetch(
-          `${base}/api/uploads/raw?filename=${encodeURIComponent(file.name)}`,
-          {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${state.token}`,
-              "Content-Type": file.type || "application/octet-stream",
-              "X-Filename": encodeURIComponent(file.name),
-            },
-            body: file,
+        const res = await fetch(`${base}/api/uploads/raw?filename=${encodeURIComponent(file.name)}`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${state.token}`,
+            "Content-Type": file.type || "application/octet-stream",
+            "X-Filename": encodeURIComponent(file.name),
           },
-        );
+          body: file,
+        });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `上传失败 (${res.status})`);
 
-        let previewUrl = null;
-        if (data.isImage) {
-          previewUrl = URL.createObjectURL(file);
-        }
+        const previewUrl = data.isImage ? URL.createObjectURL(file) : null;
         state.attachments.push({
           path: data.path,
           filename: data.filename || file.name,
@@ -1636,7 +1884,7 @@
   document.addEventListener("click", () => $("threadMenu").classList.add("hidden"));
 
   $("reloadThreadBtn").onclick = () => {
-    if (state.currentThreadId) selectThread(state.currentThreadId);
+    if (state.currentThreadId) selectThread(state.currentThreadId, true);
   };
   $("forkThreadBtn").onclick = async () => {
     if (!state.currentThreadId) return;
@@ -1647,9 +1895,7 @@
         body: {},
       });
       await loadThreads();
-      if (res.thread?.id) {
-        await selectThread(res.thread.id);
-      }
+      if (res.thread?.id) await selectThread(res.thread.id, true);
       showToast("分支会话创建成功");
     } catch (err) {
       showToast(err.message);
@@ -1690,9 +1936,10 @@
         method: "POST",
         body: {},
       });
+      state.threadCache.delete(state.currentThreadId);
       state.currentThreadId = null;
       state.currentThread = null;
-      renderTimeline();
+      renderFullTimeline(false);
       await loadThreads();
       showToast("已归档");
     } catch (err) {
@@ -1709,22 +1956,18 @@
     if (confirm("确定断开与电脑的配对？")) clearAuth();
   };
 
-  // Android Hardware Back Button support in Capacitor
+  // Android Hardware Back Button support
   if (window.Capacitor?.Plugins?.App?.addListener) {
     window.Capacitor.Plugins.App.addListener("backButton", () => {
-      if (!$("qrScannerModal").classList.contains("hidden")) {
-        stopQrScanner();
-      } else if (!$("newThreadModal").classList.contains("hidden")) {
-        $("newThreadModal").classList.add("hidden");
-      } else if ($("sidebar").classList.contains("open")) {
-        closeDrawer();
-      } else {
-        window.Capacitor.Plugins.App.minimizeApp?.();
-      }
+      if (!$("qrScannerModal").classList.contains("hidden")) stopQrScanner();
+      else if (!$("newThreadModal").classList.contains("hidden")) $("newThreadModal").classList.add("hidden");
+      else if ($("sidebar").classList.contains("open")) closeDrawer();
+      else window.Capacitor.Plugins.App.minimizeApp?.();
     });
   }
 
   // Boot
+  applyTheme(state.theme);
   const saved = readSavedCredentials();
   state.serverUrl = saved.serverUrl || "";
   if (saved.token && state.serverUrl) {
