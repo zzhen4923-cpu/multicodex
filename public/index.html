@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0e14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MultiCodex" />
+  <title>MultiCodex</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Pairing / Auth Overlay -->
+  <div id="authScreen" class="auth-screen hidden">
+    <div class="auth-card">
+      <img src="/icon.svg" class="auth-logo" alt="MultiCodex" />
+      <h1>连接电脑端 Codex</h1>
+      <p class="auth-sub">无需登录手机版 ChatGPT，扫描电脑配对页二维码，或填写电脑地址与 6 位配对码即可直接操控。</p>
+
+      <button type="button" id="scanQrBtn" class="btn primary full" style="margin-bottom:14px">📷 扫一扫电脑二维码（推荐）</button>
+
+      <form id="pairCodeForm" class="auth-form">
+        <div id="serverUrlGroup">
+          <label class="field-label" for="serverUrlInput">电脑网关地址（局域网或外网穿透网址）</label>
+          <input id="serverUrlInput" class="input" type="url" placeholder="例如 http://192.168.1.5:8787 或 https://xxx.trycloudflare.com" autocomplete="url" />
+        </div>
+        <label class="field-label" for="pairCodeInput">6 位数字配对码</label>
+        <input id="pairCodeInput" class="input code-input" type="text" inputmode="numeric" maxlength="7" placeholder="例如 482 910" autocomplete="one-time-code" />
+        <button type="submit" class="btn full">配对并连接</button>
+      </form>
+      <details class="token-details">
+        <summary>或直接粘贴完整配对链接 / Token</summary>
+        <form id="tokenForm" class="auth-form" style="margin-top:10px">
+          <input id="tokenInput" class="input" type="text" placeholder="粘贴 http://.../#token=... 或纯 Token" />
+          <button type="submit" class="btn full">直接连接</button>
+        </form>
+      </details>
+      <div id="authError" class="error-banner hidden"></div>
+    </div>
+  </div>
+
+  <!-- Camera QR Scanner Modal -->
+  <div id="qrScannerModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:420px">
+      <div class="modal-head">
+        <h3>扫描电脑上的 MultiCodex 二维码</h3>
+        <button id="closeQrBtn" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body" style="align-items:center">
+        <div class="qr-video-wrap">
+          <video id="qrVideo" autoplay playsinline muted></video>
+          <div class="qr-frame"></div>
+        </div>
+        <canvas id="qrCanvas" class="hidden"></canvas>
+        <p id="qrScanHint" class="auth-sub" style="margin:6px 0 0;text-align:center">将手机摄像头对准电脑配对页上的局域网或外网穿透二维码...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div id="appShell" class="app-shell hidden">
+    <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
+
+    <!-- Sidebar / Mobile Drawer -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-mini">
+          <img src="/icon.svg" alt="MultiCodex" />
+          <div>
+            <div class="brand-name">MultiCodex</div>
+            <div class="brand-meta" id="accountLabel">连接中...</div>
+          </div>
+        </div>
+        <button id="closeDrawerBtn" class="icon-btn mobile-only" aria-label="关闭侧边栏">✕</button>
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="newThreadBtn" class="btn primary full">+ 新建桌面会话</button>
+        <div class="search-wrap">
+          <input id="threadSearch" class="input search-input" type="search" placeholder="搜索会话或项目..." />
+          <button id="refreshThreadsBtn" class="icon-btn" title="刷新会话列表">↻</button>
+        </div>
+      </div>
+
+      <div id="threadList" class="thread-list"></div>
+
+      <div class="sidebar-footer">
+        <div id="quotaBox" class="quota-box">
+          <div class="quota-row">
+            <span>5h 额度</span>
+            <span id="quota5h">-</span>
+          </div>
+          <div class="quota-bar"><div id="quota5hBar" class="quota-fill"></div></div>
+          <div class="quota-row" style="margin-top:6px">
+            <span>7 天额度</span>
+            <span id="quota7d">-</span>
+          </div>
+          <div class="quota-bar"><div id="quota7dBar" class="quota-fill indigo"></div></div>
+        </div>
+        <div class="sidebar-footer-btns">
+          <button id="switchServerBtn" class="btn small">切换/扫码</button>
+          <button id="logoutBtn" class="btn small danger">断开配对</button>
+        </div>
+        <div id="serverOriginLabel" class="brand-meta" style="text-align:center;max-width:none;opacity:0.75"></div>
+      </div>
+    </aside>
+
+    <!-- Main Chat Pane -->
+    <main class="main">
+      <header class="topbar">
+        <button id="openDrawerBtn" class="icon-btn mobile-only" aria-label="打开会话列表">
+          ☰
+          <span id="drawerBadge" class="badge hidden">0</span>
+        </button>
+
+        <div class="topbar-title-wrap">
+          <div id="activeTitle" class="topbar-title">MultiCodex</div>
+          <div id="activeCwd" class="topbar-sub">请选择或新建一个电脑会话</div>
+        </div>
+
+        <div class="topbar-right">
+          <span id="quotaPill" class="quota-pill hidden" title="Codex 使用额度">5h 0%</span>
+          <span id="wsStatusDot" class="status-dot" title="实时连接状态"></span>
+          <button id="threadMoreBtn" class="icon-btn hidden" title="会话操作">⋯</button>
+        </div>
+      </header>
+
+      <!-- Thread Options Popover -->
+      <div id="threadMenu" class="popover hidden">
+        <button id="reloadThreadBtn" class="popover-item">↻ 刷新当前会话</button>
+        <button id="forkThreadBtn" class="popover-item">⑂ 分支此会话 (Fork)</button>
+        <button id="renameThreadBtn" class="popover-item">✎ 重命名会话</button>
+        <button id="unsubscribeThreadBtn" class="popover-item">🔓 释放桌面端锁</button>
+        <button id="archiveThreadBtn" class="popover-item danger">归档会话</button>
+      </div>
+
+      <!-- Messages Timeline -->
+      <section id="timeline" class="timeline">
+        <div id="emptyState" class="empty-state">
+          <img src="/icon.svg" alt="MultiCodex" class="empty-logo" />
+          <h2>随时随地遥控电脑 Codex</h2>
+          <p>直接复用你电脑上的 Codex 桌面端登录态与本地代码仓库，支持流式查看执行过程、审查 Diff 与一键远程审批。</p>
+          <div class="empty-actions">
+            <button id="emptyNewBtn" class="btn primary">+ 新建会话</button>
+            <button id="emptyPickBtn" class="btn mobile-only">选择已有会话</button>
+          </div>
+        </div>
+        <div id="messagesWrap" class="messages-wrap hidden"></div>
+      </section>
+
+      <!-- Locked Thread Fork Banner -->
+      <div id="lockBanner" class="approval-tray hidden"></div>
+
+      <!-- Pinned Approval / User Input Panel -->
+      <div id="approvalTray" class="approval-tray hidden"></div>
+
+      <!-- Composer -->
+      <footer id="composerBar" class="composer-bar">
+        <div class="composer-controls">
+          <select id="modelSelect" class="mini-select" title="模型"></select>
+          <select id="effortSelect" class="mini-select" title="推理强度">
+            <option value="">默认推理</option>
+            <option value="low">低 (low)</option>
+            <option value="medium">中 (medium)</option>
+            <option value="high">高 (high)</option>
+            <option value="xhigh">极高 (xhigh)</option>
+          </select>
+          <select id="approvalSelect" class="mini-select" title="审批策略">
+            <option value="on-request">需审批</option>
+            <option value="untrusted">严格审批</option>
+            <option value="never">自动放行</option>
+          </select>
+        </div>
+
+        <div id="attachmentStrip" class="attachment-strip hidden"></div>
+
+        <div class="composer-row">
+          <label class="icon-btn attach-btn" title="发送手机图片/截图">
+            📎
+            <input id="imageInput" type="file" accept="image/*" hidden />
+          </label>
+          <textarea
+            id="promptInput"
+            class="prompt-input"
+            rows="1"
+            placeholder="给电脑上的 Codex 发指令... (Enter 发送，Shift+Enter 换行)"
+          ></textarea>
+          <button id="stopBtn" class="btn danger send-btn hidden" title="中断当前任务">停止</button>
+          <button id="sendBtn" class="btn primary send-btn">发送</button>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- New Thread Modal -->
+  <div id="newThreadModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>新建桌面端 Codex 会话</h3>
+        <button id="closeNewModalBtn" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label">电脑项目目录 (cwd)</label>
+        <div class="path-row">
+          <input id="newCwdInput" class="input" type="text" placeholder="例如 C:\Projects\my-app 或 ~/projects/demo" />
+          <button id="browseDirBtn" class="btn">浏览</button>
+        </div>
+        <div id="recentDirsBox" class="chip-group"></div>
+
+        <!-- Inline Folder Browser -->
+        <div id="dirBrowser" class="dir-browser hidden">
+          <div class="dir-browser-bar">
+            <button id="dirUpBtn" class="btn small">↑ 上级</button>
+            <code id="dirCurrentPath" class="dir-path"></code>
+            <button id="dirSelectBtn" class="btn primary small">选定此目录</button>
+          </div>
+          <div id="dirShortcuts" class="chip-group"></div>
+          <div id="dirList" class="dir-list"></div>
+        </div>
+
+        <div class="modal-grid">
+          <div>
+            <label class="field-label">模型</label>
+            <select id="newModelSelect" class="input"></select>
+          </div>
+          <div>
+            <label class="field-label">审批策略</label>
+            <select id="newApprovalSelect" class="input">
+              <option value="on-request">需要时手机审批 (推荐)</option>
+              <option value="untrusted">严格审批</option>
+              <option value="never">自动放行 (免确认)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">沙箱权限</label>
+            <select id="newSandboxSelect" class="input">
+              <option value="workspace-write">工作区可写 (推荐)</option>
+              <option value="read-only">仅只读</option>
+              <option value="danger-full-access">完全系统权限</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button id="cancelNewBtn" class="btn">取消</button>
+        <button id="confirmNewBtn" class="btn primary">创建并进入</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/vendor/jsQR.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

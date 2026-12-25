@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MultiCodex</string>
+    <string name="title_activity_main">MultiCodex</string>
+    <string name="package_name">com.multicodex.app</string>
+    <string name="custom_url_scheme">com.multicodex.app</string>
+</resources>

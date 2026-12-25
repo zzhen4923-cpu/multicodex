@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MultiCodex 电脑配对控制台</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: #131824;
+      --surface-2: #1a2132;
+      --border: #263147;
+      --text: #eef2ff;
+      --muted: #94a3b8;
+      --accent: #34d399;
+      --accent-2: #6366f1;
+      --danger: #f87171;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top right, #162038 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 28px 20px 48px;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    .header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; margin-bottom: 24px;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .brand img { width: 46px; height: 46px; border-radius: 12px; }
+    .brand h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; }
+    .brand p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 999px; padding: 6px 12px; font-size: 12px; color: var(--muted);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+    .dot.warn { background: var(--warn); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+    .card {
+      background: rgba(19, 24, 36, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card h2 { margin: 0; font-size: 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .tag {
+      font-size: 11px; padding: 3px 9px; border-radius: 999px;
+      background: rgba(52, 211, 153, 0.14); color: var(--accent); border: 1px solid rgba(52, 211, 153, 0.35);
+    }
+    .tag.indigo {
+      background: rgba(99, 102, 241, 0.16); color: #a5b4fc; border-color: rgba(99, 102, 241, 0.4);
+    }
+    .qr-box {
+      background: #ffffff;
+      border-radius: 16px;
+      padding: 14px;
+      width: 230px;
+      height: 230px;
+      margin: 4px auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #475569;
+      font-size: 13px;
+      text-align: center;
+    }
+    .qr-box img { width: 100%; height: 100%; object-fit: contain; }
+    .url-row {
+      display: flex; gap: 8px; align-items: center;
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 8px 10px; font-size: 12px;
+    }
+    .url-row code {
+      flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      color: #cbd5e1; font-family: Consolas, ui-monospace, monospace;
+    }
+    .btn {
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      border-radius: 10px; padding: 8px 14px; font-size: 13px; cursor: pointer;
+      transition: all .15s;
+    }
+    .btn:hover { border-color: #475569; background: #222c42; }
+    .btn.primary {
+      background: linear-gradient(135deg, #10b981, #059669); border-color: transparent; color: #052e16; font-weight: 600;
+    }
+    .btn.primary:hover { filter: brightness(1.08); }
+    .btn.danger { background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.4); color: var(--danger); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .code-big {
+      font-family: Consolas, ui-monospace, monospace;
+      font-size: 36px; font-weight: 700; letter-spacing: 0.24em;
+      text-align: center; color: var(--accent);
+      background: var(--surface-2); border: 1px dashed var(--border);
+      border-radius: 14px; padding: 14px 10px;
+    }
+    .hint { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 0; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .error-box {
+      background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.35);
+      color: #fecaca; border-radius: 10px; padding: 10px 12px; font-size: 12px; display: none;
+    }
+    .footer-bar {
+      margin-top: 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 16px 20px; border-radius: 16px;
+      background: var(--surface); border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="brand">
+        <img src="/icon.svg" alt="MultiCodex" />
+        <div>
+          <h1>MultiCodex 配对控制台</h1>
+          <p>免手机登录 ChatGPT，直接远程操控本机 Codex 桌面端会话</p>
+        </div>
+      </div>
+      <div class="pills">
+        <span class="pill"><span id="codexDot" class="dot"></span><span id="codexState">检测中...</span></span>
+        <span class="pill">已连接设备: <strong id="clientCount" style="color:var(--text)">0</strong></span>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- LAN Card -->
+      <div class="card">
+        <h2>
+          <span>1. 局域网扫码直连</span>
+          <span class="tag">同 Wi-Fi 最快</span>
+        </h2>
+        <div class="qr-box" id="lanQrBox">加载二维码中...</div>
+        <div class="url-row">
+          <code id="lanUrlText">-</code>
+          <button class="btn" id="copyLanBtn">复制</button>
+        </div>
+        <div id="firewallWarn" class="error-box" style="border-color:rgba(251,191,36,0.45);background:rgba(251,191,36,0.12);color:#fde68a;"></div>
+        <p class="hint">手机与电脑连在同一个 Wi-Fi / 热点下直接扫码打开。建议在手机浏览器里点「添加到主屏幕」，即可像原生 App 一样全屏使用。</p>
+      </div>
+
+      <!-- Tunnel Card -->
+      <div class="card">
+        <h2>
+          <span>2. 外网穿透 (4G/5G 远程)</span>
+          <span class="tag indigo" id="tunnelBadge">未开启</span>
+        </h2>
+        <div class="qr-box" id="tunnelQrBox">点击下方按钮一键开启 Cloudflare Tunnel 外网穿透</div>
+        <div id="tunnelErr" class="error-box"></div>
+        <div class="url-row" id="tunnelUrlRow" style="display:none">
+          <code id="tunnelUrlText">-</code>
+          <button class="btn" id="copyTunnelBtn">复制</button>
+        </div>
+        <div class="actions">
+          <button class="btn primary" id="startTunnelBtn">一键开启外网穿透</button>
+          <button class="btn danger" id="stopTunnelBtn" style="display:none">关闭穿透</button>
+        </div>
+        <p class="hint">使用 Cloudflare 官方免费 HTTPS 隧道，无需公网 IP 或路由器映射。若本机未安装 <code>cloudflared</code>，首次点击将自动下载到项目 <code>bin/</code> 目录。</p>
+      </div>
+
+      <!-- Manual Code & Security Card -->
+      <div class="card">
+        <h2>
+          <span>3. 手动配对码 & 安全</span>
+          <span class="tag">10 分钟有效</span>
+        </h2>
+        <div class="code-big" id="pairCode">------</div>
+        <p class="hint">如果手机扫码不便，可以在手机浏览器手动打开左侧网址，然后输入这 6 位数字配对码即可完成授权。</p>
+        <div class="actions">
+          <button class="btn" id="rotateCodeBtn">刷新配对码</button>
+          <button class="btn danger" id="rotateTokenBtn">重置访问令牌 (踢出旧设备)</button>
+        </div>
+        <div id="tailscaleBox" style="display:none; margin-top:4px;">
+          <p class="hint" style="margin-bottom:6px; color:#a5b4fc;">检测到本机已开启 Tailscale，也可直接访问：</p>
+          <div class="url-row">
+            <code id="tailscaleUrlText">-</code>
+            <button class="btn" id="copyTsBtn">复制</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer-bar">
+      <div class="hint" id="binInfo">Codex 路径: 加载中...</div>
+      <div class="actions">
+        <a class="btn" id="downloadApkBtn" href="/download/MultiCodex.apk" style="text-decoration:none;display:none">📱 下载安卓 APK</a>
+        <a class="btn primary" id="openLocalApp" href="/" target="_blank" style="text-decoration:none">在电脑浏览器预览手机端</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let snapshot = null;
+
+    async function fetchSnapshot() {
+      const res = await fetch("/api/desktop/pairing");
+      if (!res.ok) throw new Error(await res.text());
+      snapshot = await res.json();
+      render();
+    }
+
+    function copyText(text, btn) {
+      if (!text) return;
+      navigator.clipboard.writeText(text).then(() => {
+        const old = btn.textContent;
+        btn.textContent = "已复制";
+        setTimeout(() => (btn.textContent = old), 1500);
+      });
+    }
+
+    function render() {
+      if (!snapshot) return;
+      const dot = document.getElementById("codexDot");
+      const st = document.getElementById("codexState");
+      dot.className = "dot " + (snapshot.codexReady ? "ok" : "warn");
+      st.textContent = snapshot.codexReady ? "Codex 本机已就绪" : "Codex 启动中...";
+      document.getElementById("clientCount").textContent = snapshot.connectedClients ?? 0;
+
+      document.getElementById("binInfo").textContent =
+        "Codex 引擎: " + (snapshot.codexBin?.binPath || "-") + " (" + (snapshot.codexBin?.source || "") + ")";
+      document.getElementById("openLocalApp").href = snapshot.localPairUrl || "/";
+      document.getElementById("downloadApkBtn").style.display = snapshot.apkAvailable ? "inline-block" : "none";
+
+      // LAN
+      const lanQrBox = document.getElementById("lanQrBox");
+      if (snapshot.lanQr) {
+        lanQrBox.innerHTML = `<img src="${snapshot.lanQr}" alt="LAN QR" />`;
+        document.getElementById("lanUrlText").textContent = snapshot.lanUrl;
+      } else {
+        lanQrBox.textContent = "未检测到有效局域网 IP";
+        document.getElementById("lanUrlText").textContent = snapshot.localUrl;
+      }
+
+      // Firewall hint
+      const fw = snapshot.firewall || {};
+      const fwWarn = document.getElementById("firewallWarn");
+      if (fw.checked && !fw.portAllowed) {
+        fwWarn.style.display = "block";
+        fwWarn.innerHTML = fw.publicProfileDetected
+          ? "⚠ 检测到当前 Wi-Fi/热点为「公用网络」且 Windows 防火墙未放行 8787 端口，手机扫局域网码可能会超时。请双击项目里的 <code>allow-firewall.bat</code> 一键放行，或直接使用右侧的【外网穿透】二维码！"
+          : "⚠ 检测到 Windows 防火墙尚未放行 8787 端口。如手机扫码打不开，请双击项目里的 <code>allow-firewall.bat</code> 放行，或改用右侧【外网穿透】。";
+      } else {
+        fwWarn.style.display = "none";
+      }
+
+      // Pairing Code
+      const code = snapshot.pairingCode || "------";
+      document.getElementById("pairCode").textContent = code.slice(0, 3) + " " + code.slice(3);
+
+      // Tailscale
+      if (snapshot.tailscaleUrl) {
+        document.getElementById("tailscaleBox").style.display = "block";
+        document.getElementById("tailscaleUrlText").textContent = snapshot.tailscaleUrl;
+      }
+
+      // Tunnel
+      const t = snapshot.tunnel || {};
+      const badge = document.getElementById("tunnelBadge");
+      const qrBox = document.getElementById("tunnelQrBox");
+      const errBox = document.getElementById("tunnelErr");
+      const urlRow = document.getElementById("tunnelUrlRow");
+      const startBtn = document.getElementById("startTunnelBtn");
+      const stopBtn = document.getElementById("stopTunnelBtn");
+
+      errBox.style.display = t.error ? "block" : "none";
+      errBox.textContent = t.error || "";
+
+      if (t.state === "ready" && snapshot.tunnelQr) {
+        badge.textContent = "已连接 HTTPS";
+        qrBox.innerHTML = `<img src="${snapshot.tunnelQr}" alt="Tunnel QR" />`;
+        urlRow.style.display = "flex";
+        document.getElementById("tunnelUrlText").textContent = snapshot.tunnelUrl;
+        startBtn.style.display = "none";
+        stopBtn.style.display = "inline-block";
+      } else if (t.state === "installing") {
+        badge.textContent = "下载 cloudflared 中...";
+        qrBox.textContent = "正在自动下载 Cloudflare 官方隧道组件，请稍候...";
+        urlRow.style.display = "none";
+        startBtn.disabled = true;
+      } else if (t.state === "starting") {
+        badge.textContent = "隧道建立中...";
+        qrBox.textContent = "正在连接 Cloudflare 边缘节点分配 HTTPS 地址...";
+        urlRow.style.display = "none";
+        startBtn.disabled = true;
+      } else {
+        badge.textContent = "未开启";
+        qrBox.textContent = "点击下方按钮一键开启 Cloudflare Tunnel 外网穿透";
+        urlRow.style.display = "none";
+        startBtn.style.display = "inline-block";
+        startBtn.disabled = false;
+        stopBtn.style.display = "none";
+      }
+    }
+
+    document.getElementById("copyLanBtn").onclick = (e) => copyText(snapshot?.lanPairUrl || snapshot?.lanUrl, e.target);
+    document.getElementById("copyTunnelBtn").onclick = (e) => copyText(snapshot?.tunnelPairUrl || snapshot?.tunnelUrl, e.target);
+    document.getElementById("copyTsBtn").onclick = (e) => copyText(snapshot?.tailscalePairUrl || snapshot?.tailscaleUrl, e.target);
+
+    document.getElementById("rotateCodeBtn").onclick = async () => {
+      await fetch("/api/desktop/rotate-code", { method: "POST" });
+      await fetchSnapshot();
+    };
+    document.getElementById("rotateTokenBtn").onclick = async () => {
+      if (!confirm("重置后所有已配对手机需要重新扫码，确定继续？")) return;
+      await fetch("/api/desktop/rotate-token", { method: "POST" });
+      await fetchSnapshot();
+    };
+    document.getElementById("startTunnelBtn").onclick = async () => {
+      const btn = document.getElementById("startTunnelBtn");
+      btn.disabled = true;
+      document.getElementById("tunnelBadge").textContent = "启动中...";
+      document.getElementById("tunnelQrBox").textContent = "正在准备并连接 Cloudflare Tunnel，首次约需 10-30 秒...";
+      try {
+        await fetch("/api/desktop/tunnel/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ autoInstall: true }),
+        });
+      } finally {
+        await fetchSnapshot();
+      }
+    };
+    document.getElementById("stopTunnelBtn").onclick = async () => {
+      await fetch("/api/desktop/tunnel/stop", { method: "POST" });
+      await fetchSnapshot();
+    };
+
+    fetchSnapshot();
+    setInterval(fetchSnapshot, 4000);
+  </script>
+</body>
+</html>

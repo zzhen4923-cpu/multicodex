@@ -1,0 +1,13 @@
+{
+  "appId": "com.multicodex.app",
+  "appName": "MultiCodex",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0b0e14"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "MultiCodex — Codex 手机远程助手",
+  "short_name": "MultiCodex",
+  "description": "免手机登录 ChatGPT，随时随地远程操控电脑桌面端 Codex",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
